@@ -1,0 +1,13 @@
+requests>=2.31
+pyyaml>=6.0
+numpy>=1.26
+pandas>=2.1
+scipy>=1.11
+scikit-learn>=1.4
+matplotlib>=3.8
+datasets>=2.18
+transformers>=4.40
+torch>=2.2
+sentencepiece>=0.2
+streamlit>=1.33
+pytest>=8.0
