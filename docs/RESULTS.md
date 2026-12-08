@@ -30,11 +30,52 @@ Run `main100`, model `llama3.2:3b`, 5 samples per question, config fingerprint `
 - Share of all incorrect answers that semantic entropy rates as fully certain: 8%
 - Correct answers with normalised entropy >= 0.9: 11
 - One-way entailment events (candidate false splits): 23 in 14 questions
+
 (full list: `results/main100/error_analysis.md`, not committed)
 
 ![ROC curves](figures/main100/roc.png)
 ![Error rate by number of clusters](figures/main100/error_by_k.png)
 ![Paired AUROC differences](figures/main100/paired_diff.png)
+
+## Replication: qwen2.5:3b, K = 5
+
+Run `main100_qwen`, model `qwen2.5:3b`, 5 samples per question, config fingerprint `90677e1a15df`.
+
+**Detecting wrong greedy answers**
+
+| Uncertainty signal | AUROC | AUPRC | AUROC 95% CI | n |
+|---|---:|---:|---|---:|
+| Discrete semantic entropy | 0.862 | 0.896 | [0.784, 0.930] | 96 |
+| Normalised semantic entropy | 0.818 | 0.858 | [0.720, 0.906] | 96 |
+| Number of semantic clusters (k) | 0.865 | 0.893 | [0.789, 0.932] | 96 |
+| Verbalised confidence (1 - conf) | 0.777 | 0.818 | [0.692, 0.855] | 96 |
+| Mean token log-probability (negated) | 0.901 | 0.942 | [0.833, 0.956] | 96 |
+
+**Paired AUROC differences (exploratory)**
+
+| A | B | AUROC A | AUROC B | A - B | 95% CI | share of resamples A <= B | reading | n |
+|---|---|---:|---:|---:|---|---:|---|---:|
+| Semantic entropy | Token log-prob | 0.862 | 0.901 | -0.039 | [-0.084, +0.009] | 0.94 | no clear difference (interval includes 0) | 96 |
+| Semantic entropy | Verbalised conf. | 0.862 | 0.777 | +0.085 | [-0.010, +0.177] | 0.04 | no clear difference (interval includes 0) | 96 |
+
+![ROC curves](figures/main100_qwen/roc.png)
+![Error rate by number of clusters](figures/main100_qwen/error_by_k.png)
+![Paired AUROC differences](figures/main100_qwen/paired_diff.png)
+
+## Pre-declared ablation: K = 10 vs K = 5 (llama3.2:3b)
+
+Run `abl_k10`, model `llama3.2:3b`, 10 samples per question, config fingerprint `87b6fbf372aa`.
+
+**K ablation**
+
+| Setting | AUROC | AUPRC | AUROC 95% CI | distinct entropy values | n |
+|---|---:|---:|---|---:|---:|
+| Semantic entropy, K = 10 | 0.848 | 0.825 | [0.771, 0.917] | 31 | 100 |
+| Semantic entropy, K = 5 | 0.817 | 0.760 | [0.734, 0.895] | 7 | 100 |
+
+Paired difference K = 10 minus K = 5: +0.031 [+0.000, +0.065], K=10 higher (interval excludes 0).
+Determinism check vs main100: 500/500 of samples 0-4 and 100/100 greedy answers identical.
+
 
 ## Pilot (30 questions, exploratory)
 
@@ -49,11 +90,4 @@ Run `pilot30`, model `llama3.2:3b`, 5 samples per question, config fingerprint `
 | Number of semantic clusters (k) | 0.663 | 0.566 | [0.464, 0.853] | 30 |
 | Verbalised confidence (1 - conf) | 0.817 | 0.778 | [0.674, 0.930] | 30 |
 | Mean token log-probability (negated) | 0.777 | 0.772 | [0.588, 0.929] | 30 |
-
-**Paired AUROC differences (exploratory)**
-
-| A | B | AUROC A | AUROC B | A - B | 95% CI | share of resamples A <= B | reading | n |
-|---|---|---:|---:|---:|---|---:|---|---:|
-| Semantic entropy | Token log-prob | 0.661 | 0.777 | -0.116 | [-0.287, +0.049] | 0.92 | no clear difference (interval includes 0) | 30 |
-| Semantic entropy | Verbalised conf. | 0.661 | 0.817 | -0.156 | [-0.365, +0.036] | 0.94 | no clear difference (interval includes 0) | 30 |
 
