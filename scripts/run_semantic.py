@@ -22,6 +22,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/experiment.yaml")
     ap.add_argument("--run-name", required=True)
+    ap.add_argument("--max-samples", type=int, default=None,
+                    help="use only the first N samples (ablation); writes semantic_k{N}.jsonl")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -36,12 +38,14 @@ def main() -> None:
     log.info("loading NLI model %s on %s ...", nli_cfg["model_name"], nli_cfg["device"])
     nli = HFEntailment(nli_cfg["model_name"], nli_cfg["device"], nli_cfg["entailment_rule"],
                        nli_cfg.get("entail_threshold"))
-    store = JsonlStore(out_dir / "semantic.jsonl")
-    (out_dir / "semantic.jsonl").unlink(missing_ok=True)  # recomputed from scratch each run (cheap)
+    out_name = "semantic.jsonl" if args.max_samples is None else f"semantic_k{args.max_samples}.jsonl"
+    store = JsonlStore(out_dir / out_name)
+    (out_dir / out_name).unlink(missing_ok=True)  # recomputed from scratch each run (cheap)
 
     t0 = time.time()
     for g in gens:
-        valid = [(i, s["text"]) for i, s in enumerate(g["stochastic"]) if s["error"] is None and s["text"]]
+        pool = g["stochastic"] if args.max_samples is None else g["stochastic"][:args.max_samples]
+        valid = [(i, s["text"]) for i, s in enumerate(pool) if s["error"] is None and s["text"]]
         answers = [t for _, t in valid]
         if not answers:
             store.append({"question_id": g["question_id"], "status": "no_valid_samples"})
@@ -63,6 +67,7 @@ def main() -> None:
             "entailment_rule": nli_cfg["entailment_rule"],
             "entail_threshold": nli_cfg.get("entail_threshold"),
             "config_fingerprint": config_fingerprint(cfg),
+            "max_samples": args.max_samples,
         })
     log.info("clustered %d questions in %.1fs (%d NLI forward passes)", len(gens), time.time() - t0, nli.n_calls)
     nli.close()

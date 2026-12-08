@@ -7,21 +7,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 from pathlib import Path
 
 from src.config import load_config
-from src.evaluation.answer_matching import read_review_sheet, resolve_labels
+from src.evaluation.dataset import SIGNAL_LABELS as LABELS
+from src.evaluation.dataset import load_eval_rows
 from src.evaluation.metrics import binned_error_table, evaluate_signals, fmt_ci
-from src.utils.persistence import read_jsonl
-
-LABELS = {
-    "semantic_entropy": "Discrete semantic entropy",
-    "semantic_entropy_norm": "Normalised semantic entropy",
-    "n_clusters": "Number of semantic clusters (k)",
-    "verbalised_confidence": "Verbalised confidence (1 - conf)",
-    "neg_mean_logprob": "Mean token log-probability (negated)",
-}
 
 
 def main() -> None:
@@ -33,31 +24,10 @@ def main() -> None:
     cfg = load_config(args.config)
     ev = cfg["evaluation"]
     run_dir = Path(cfg["results_dir"]) / args.run_name
-    sheet = run_dir / "labels_review.csv"
-    if not sheet.exists():
-        raise SystemExit(f"Missing {sheet}. Run: python -m scripts.make_review_sheet --run-name {args.run_name}")
-
-    gens = {g["question_id"]: g for g in read_jsonl(run_dir / "generations.jsonl")}
-    sem = {s["question_id"]: s for s in read_jsonl(run_dir / "semantic.jsonl") if s.get("status") == "ok"}
-    labels = resolve_labels(read_review_sheet(sheet), ev["unreviewed"])
-
-    rows = []
-    for qid, g in gens.items():
-        lab, s = labels.get(qid), sem.get(qid)
-        if lab is None or lab["label"] is None or s is None:
-            continue
-        conf = (g.get("verbal") or {}).get("confidence")
-        mlp = g["greedy"].get("mean_logprob")
-        rows.append({
-            "question_id": qid,
-            "y": 1 if lab["label"] == "incorrect" else 0,      # incorrect = positive class
-            "semantic_entropy": s["semantic_entropy"],
-            "semantic_entropy_norm": s["semantic_entropy_norm"],
-            "n_clusters": float(s["k"]),
-            "verbalised_confidence": None if conf is None else 1.0 - conf,
-            "neg_mean_logprob": None if mlp is None else -mlp,
-        })
-    n_unrev = sum(1 for v in labels.values() if v["label"] is None)
+    try:
+        rows, n_unrev = load_eval_rows(run_dir, ev["unreviewed"])
+    except FileNotFoundError as e:
+        raise SystemExit(str(e))
     if not rows:
         raise SystemExit("No evaluable questions (check labels and Stage B output).")
 

@@ -119,3 +119,26 @@ def resolve_labels(rows: list[dict[str, str]], unreviewed: str = "exclude") -> d
             label, source = unreviewed, "forced"
         out[r["question_id"]] = {"label": label, "source": source, "match_type": r["match_type"]}
     return out
+
+
+def carry_over_labels(new_rows: list[dict[str, str]], old_rows: list[dict[str, str]]) -> dict[str, int]:
+    """Copy MANUAL labels from an earlier run when the greedy answer text is identical.
+
+    Used for the K = 10 ablation: the greedy call does not depend on the number of samples, so the
+    greedy answer is normally the same as in the main run and its label can be reused. Rows whose
+    greedy answer differs are left for a fresh manual review. Modifies new_rows in place."""
+    old = {r["question_id"]: r for r in old_rows}
+    stats = {"copied": 0, "answer_changed": 0, "not_in_source": 0}
+    for r in new_rows:
+        o = old.get(r["question_id"])
+        if o is None:
+            stats["not_in_source"] += 1
+            continue
+        # compare normalised tokens: spreadsheet apps rewrite cells (Numbers turns "1950." into 1950)
+        if normalise_tokens(o["greedy_answer"]) != normalise_tokens(r["greedy_answer"]):
+            stats["answer_changed"] += 1
+            continue
+        if (o.get("manual_label") or "").strip():
+            r["manual_label"] = o["manual_label"].strip().lower()
+            stats["copied"] += 1
+    return stats

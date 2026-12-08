@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from src.config import load_config
+from src.config import config_fingerprint, load_config
 from src.data.triviaqa_loader import load_subset
 from src.inference.ollama_client import OllamaClient
 from src.inference.sampler import run_generation
@@ -29,6 +29,11 @@ def main() -> None:
 
     out_dir = Path(cfg["results_dir"]) / args.run_name
     store = JsonlStore(out_dir / "generations.jsonl")
+    fp = config_fingerprint(cfg)
+    old = {r.get("config_fingerprint") for r in store.latest().values()}
+    if old and old != {fp}:
+        raise SystemExit(f"{store.path} was made with a different config ({sorted(old)} vs {fp}). "
+                         "Use a new --run-name (or pass the same --config as before).")
     counts = run_generation(client, questions, store, cfg)
     client.unload()   # free memory before the NLI stage
     print(f"Done. {counts}. Output: {store.path}")

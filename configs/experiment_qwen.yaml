@@ -1,0 +1,44 @@
+# Replication config: identical to experiment.yaml except the model (qwen2.5:3b).
+# Pre-declared on Day 3 before any qwen result was seen. Use run names ending in _qwen.
+# Edit values here, not in code. Record any change you make before the main evaluation.
+
+run:
+  seed: 42                      # base seed for subset shuffling and sampling seeds
+
+data:
+  dataset: mandarjoshi/trivia_qa
+  hf_config: rc.nocontext
+  split: validation
+  subset_size: 200              # one fixed shuffled list; stages use the first 10 / 30 / 100 / 200
+  subset_path: data/processed/triviaqa_subset_seed42.jsonl
+
+inference:
+  backend: ollama
+  base_url: http://localhost:11434
+  model: qwen2.5:3b             # replication model (only change vs experiment.yaml)
+  n_samples: 5
+  sample_temperature: 1.0
+  top_p: 0.9                    # Ollama defaults, written down so runs are reproducible
+  top_k: 40
+  num_predict: 48               # short answers only
+  greedy_temperature: 0.0
+  timeout_s: 120
+  retries: 2
+  system_prompt: "Answer the question as briefly as possible. Give only the answer, as a short phrase. Do not explain."
+  verbal_confidence_num_predict: 8   # verbalised confidence is a separate call on the greedy answer
+
+nli:
+  model_name: microsoft/deberta-large-mnli   # smaller option: microsoft/deberta-base-mnli
+  device: cpu                   # "mps" is optional; fall back to cpu if you see errors
+  batch_size: 8
+  entailment_rule: argmax       # "argmax" or "threshold"
+  entail_threshold: null        # only used when entailment_rule: threshold. FIX BEFORE the main run.
+  include_question: true        # NLI input = question + answer (Kuhn et al. style)
+
+results_dir: results
+
+evaluation:
+  bootstrap_iterations: 2000
+  bootstrap_seed: 42
+  calibration_bins: 4
+  unreviewed: exclude           # exclude | correct | incorrect  (answers needing manual review)

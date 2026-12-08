@@ -1,82 +1,114 @@
 # Semantic Entropy Toolkit for Local LLMs
 
-Estimates uncertainty from the *meaning-level* disagreement of sampled answers
-(discrete semantic entropy, Kuhn et al. 2023 / Farquhar et al. 2024) and tests whether it
-predicts when a small local model's greedy answer is wrong. This is an engineering
-reproduction on small quantised models, not a new algorithm.
+Does a small local model's set of sampled answers disagree *in meaning* when its answer is wrong?
+This toolkit samples several answers from a local model (Ollama), groups them by meaning with an
+NLI model, computes **discrete semantic entropy** (Kuhn et al. 2023; Farquhar et al. 2024), and
+tests how well it detects wrong answers on TriviaQA, next to two simpler baselines.
 
-Status: **Day 2 (evaluation: correctness labels, baselines, AUROC/AUPRC with bootstrap CIs).**
-The Streamlit dashboard (Day 3) comes next.
+It is an **engineering reproduction on small quantised models**, not a new method.
 
-## Setup (macOS, Apple Silicon)
+## Headline result (llama3.2:3b, 100 TriviaQA questions, 5 samples)
+
+| Signal | AUROC [95% CI] |
+|---|---|
+| Discrete semantic entropy | 0.82 [0.73, 0.90] |
+| Verbalised confidence | 0.83 [0.75, 0.89] |
+| Mean token log-probability | 0.85 [0.77, 0.92] |
+
+* Semantic entropy carries a real signal: it is well above chance.
+* It is **comparable to** the baselines, not better. The paired bootstrap of AUROC differences
+  includes 0 for both comparisons (SE minus log-prob: -0.035 [-0.094, +0.027]).
+* Error rate rises with the number of meaning clusters: 12% wrong when all 5 samples agree
+  (k = 1, 33 questions) and about 80% when they split 4 or 5 ways.
+* Only 4 of 51 wrong answers had all samples agree (confidently wrong).
+
+Full tables, figures, the replication and the K ablation: [docs/RESULTS.md](docs/RESULTS.md).
+
+![Error rate by number of clusters](docs/figures/main100/error_by_k.png)
+
+## How it works
+
+1. **Stage A (LLM):** for each question, 5 answers at T = 1.0 (fixed seeds), 1 greedy answer
+   (T = 0, with token log-probs) and a separate verbalised-confidence call. Saved to disk,
+   resumable.
+2. **Stage B (NLI):** the LLM is unloaded, then `microsoft/deberta-large-mnli` clusters the
+   answers by greedy bidirectional entailment (question included in the NLI input).
+   Entropy is computed from cluster frequencies.
+3. **Labels:** the greedy answer is matched against TriviaQA aliases (accent folding, number-safe
+   tokens). Exact = correct, unrelated = incorrect, partial overlaps go to a manual review sheet.
+4. **Evaluation:** AUROC and AUPRC (incorrect = positive class) with question-level bootstrap
+   intervals, all signals on the same questions, plus a paired bootstrap for differences.
+
+The method was frozen before the main run (`configs/experiment.yaml`). The entailment rule and
+thresholds were never tuned on AUROC.
+
+## Setup (macOS, Apple Silicon, 8 GB is enough)
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-
-# Ollama: install the app from ollama.com (or `brew install ollama`), then
-ollama pull llama3.2:3b          # use llama3.2:1b if memory is tight
+ollama pull llama3.2:3b
+python -m pytest -q              # 49 tests, no models or network needed
 ```
 
-## Run the tests first (no models, no network)
+## Reproduce
 
 ```bash
-python -m pytest -q              # expect: 41 passed
+python -m scripts.prepare_data
+python -m scripts.run_generation   --run-name main100 --n 100   # Stage A
+python -m scripts.run_semantic     --run-name main100            # Stage B
+python -m scripts.make_review_sheet --run-name main100           # fill manual_label for "review" rows
+python -m scripts.run_evaluation   --run-name main100
+python -m scripts.compare_signals  --run-name main100            # paired AUROC differences
+python -m scripts.error_analysis   --run-name main100            # failure cases
+python -m scripts.make_plots       --run-name main100
+python -m scripts.write_report                                   # docs/RESULTS.md
 ```
 
-## Day 1 workflow
+Replication on a second model and the K = 10 ablation use their own config files, so they never
+change the main configuration. Commands are in [docs/RESULTS.md](docs/RESULTS.md) and NOTES.md.
+
+## Dashboard
 
 ```bash
-python -m scripts.check_ollama                       # connectivity, speed, log-prob probe
-python -m scripts.prepare_data                       # downloads TriviaQA, freezes a 200-question list
-python -m scripts.run_generation --run-name smoke10 --n 10   # Stage A (LLM)
-python -m scripts.run_semantic   --run-name smoke10          # Stage B (NLI, ~1.6 GB first download)
-python -m scripts.inspect_results --run-name smoke10         # LOOK at the clusters
+streamlit run app/dashboard.py
 ```
 
-Stage A and B are separate on purpose: the LLM is unloaded before the NLI model loads.
-Both stages are resumable. Outputs are in `results/<run-name>/`.
+* **Results:** metrics table, ROC curves, error rate by cluster count, paired comparison, all runs.
+* **Explore questions:** every question's greedy answer, label and samples grouped by meaning,
+  with filters for confidently-wrong and uncertain-but-right cases.
+* **Live:** type a question and see the samples, clusters and entropy. This loads the LLM and the
+  NLI model together, so close other apps first on an 8 GB Mac.
 
-## Method (frozen v1.0)
+## Limitations
 
-* 5 stochastic samples (T = 1.0, top_p 0.9, top_k 40) + 1 separate greedy answer per question.
-* Clustering: greedy bidirectional entailment against cluster representatives
-  (first member), question included in the NLI input, fixed processing order.
-* Entailment rule: `argmax` by default. Any threshold must be fixed **before** the main run
-  and never tuned on AUROC.
-* Entropy: natural log; normalised entropy = H / ln k, defined as 0 for k = 1.
-* Subset: one fixed shuffled list (seed 42); stages are nested (first 10 / 30 / 100 / 200).
+* One model family per run, 100 questions, one annotator. Intervals are wide; differences between
+  signals are not established.
+* Five samples give a coarse entropy (7 distinct values here). The K = 10 ablation tests this.
+* Low entropy is not correctness: a model can repeat the same wrong answer.
+* Strict bidirectional entailment splits answers that differ only in detail
+  ("De Havilland Comet" vs "British European Airways de Havilland Comet"). This is a known
+  limitation of the method, and it was left unchanged on purpose.
+* Borderline labels follow a written rule; a sensitivity check on the two most disputed labels
+  moves AUROCs by at most 0.02 and does not change the conclusion (NOTES.md).
 
-## Day 1 checklist (what "working" means)
+## Repository layout
 
-* [ ] `check_ollama` returns short answers; note seconds per call.
-* [ ] 10 questions run end to end without manual fixes.
-* [ ] In `inspect_results`, equivalent answers share a cluster and different answers do not.
-* [ ] You have written down any NLI false merges / false splits you saw.
-* [ ] Memory stayed healthy (Activity Monitor) during Stage B.
-
-## Known limits
-
-* Not yet evaluated: correctness labelling, AUROC/AUPRC, bootstrap CIs (Day 2).
-* Five samples is a coarse estimate of the meaning distribution.
-* Entropy is not truth: a model can repeat the same wrong answer.
-
-
-## Day 2 workflow (evaluation)
-
-```bash
-python -m scripts.run_generation --run-name pilot30 --n 30   # now also stores greedy log-probs + verbalised confidence
-python -m scripts.run_semantic   --run-name pilot30
-python -m scripts.make_review_sheet --run-name pilot30       # creates results/pilot30/labels_review.csv
-# open the CSV, fill manual_label (correct / incorrect) for every row whose auto_label is "review"
-python -m scripts.run_evaluation --run-name pilot30
+```
+configs/        experiment.yaml (frozen), experiment_qwen.yaml, ablation_k10.yaml
+src/inference/  Ollama client, sampler, verbalised confidence
+src/uncertainty NLI clustering, entropy
+src/evaluation/ answer matching, metrics, paired bootstrap, shared run loader
+src/viz/        figures
+scripts/        one script per pipeline step
+app/            Streamlit dashboard
+docs/           RESULTS.md and figures (committed)
+tests/          unit and pipeline tests with fake LLM and NLI
 ```
 
-* **Correctness labels:** accent folding, lowercase, article/punctuation handling, then alias
-  matching. `exact` match = correct, no relation = incorrect, partial overlaps (`contains` /
-  `contained`) go to manual review. Unreviewed rows are excluded, never guessed.
-* **Signals compared on the same questions:** discrete semantic entropy, normalised entropy,
-  number of clusters, verbalised confidence, mean token log-probability (negated).
-* **Metrics:** AUROC and AUPRC (incorrect = positive class) with 2000-resample bootstrap intervals;
-  exploratory calibration tables (observed error rate per score bin, nothing fitted).
-* Rerunning `make_review_sheet` never overwrites your manual labels unless you pass `--force`.
+## References
+
+* Kuhn, Gal, Farquhar (2023). Semantic Uncertainty: Linguistic Invariances for Uncertainty
+  Estimation in Natural Language Generation. ICLR.
+* Farquhar, Kossen, Kuhn, Gal (2024). Detecting hallucinations in large language models using
+  semantic entropy. Nature.
