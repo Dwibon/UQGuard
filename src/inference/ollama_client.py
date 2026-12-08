@@ -36,7 +36,7 @@ class OllamaClient:
         raise OllamaError(f"{method} {path} failed after {self.retries + 1} attempts: {last_err}")
 
     # -- public API ----------------------------------------------------------------
-    def chat(self, system: str, user: str, options: dict[str, Any]) -> dict[str, Any]:
+    def chat(self, system: str, user: str, options: dict[str, Any], logprobs: bool = False) -> dict[str, Any]:
         payload = {
             "model": self.model,
             "messages": [
@@ -46,13 +46,22 @@ class OllamaClient:
             "stream": False,
             "options": options,
         }
+        if logprobs:
+            payload["logprobs"] = True
         data = self._request("POST", "/api/chat", payload)
         text = (data.get("message") or {}).get("content", "")
-        return {
+        out = {
             "text": text.strip(),
             "eval_count": data.get("eval_count"),
             "total_duration_ns": data.get("total_duration"),
         }
+        if logprobs:
+            # Observed format: top-level list of {"token", "logprob", "bytes"}, one per generated token.
+            lp = data.get("logprobs")
+            out["token_logprobs"] = (
+                [float(t["logprob"]) for t in lp if "logprob" in t] if isinstance(lp, list) else None
+            )
+        return out
 
     def list_models(self) -> list[str]:
         data = self._request("GET", "/api/tags")

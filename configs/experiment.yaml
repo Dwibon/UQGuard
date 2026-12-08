@@ -24,6 +24,7 @@ inference:
   timeout_s: 120
   retries: 2
   system_prompt: "Answer the question as briefly as possible. Give only the answer, as a short phrase. Do not explain."
+  verbal_confidence_num_predict: 8   # verbalised confidence is a separate call on the greedy answer
 
 nli:
   model_name: microsoft/deberta-large-mnli   # smaller option: microsoft/deberta-base-mnli
@@ -34,3 +35,9 @@ nli:
   include_question: true        # NLI input = question + answer (Kuhn et al. style)
 
 results_dir: results
+
+evaluation:
+  bootstrap_iterations: 2000
+  bootstrap_seed: 42
+  calibration_bins: 4
+  unreviewed: exclude           # exclude | correct | incorrect  (answers needing manual review)

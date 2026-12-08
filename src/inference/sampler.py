@@ -7,6 +7,7 @@ from typing import Any, Protocol
 
 from src.config import config_fingerprint
 from src.inference.ollama_client import OllamaError
+from src.inference.verbal_confidence import VERBAL_SYSTEM, build_verbal_prompt, parse_verbal_confidence
 from src.utils.logging import get_logger
 from src.utils.persistence import JsonlStore
 
@@ -25,17 +26,22 @@ def sample_seed(base_seed: int, q_index: int, i: int) -> int:
     return base_seed + 1000 * q_index + i
 
 
-def _one_call(client: ChatClient, system: str, question: str, options: dict[str, Any]) -> dict[str, Any]:
+def _one_call(client: ChatClient, system: str, user: str, options: dict[str, Any],
+              logprobs: bool = False) -> dict[str, Any]:
     t0 = time.time()
     try:
-        out = client.chat(system, question, options)
-        return {
+        out = client.chat(system, user, options, logprobs=logprobs) if logprobs \
+            else client.chat(system, user, options)
+        res = {
             "text": out["text"],
             "seed": options["seed"],
             "error": None,
             "eval_count": out.get("eval_count"),
             "seconds": round(time.time() - t0, 3),
         }
+        if logprobs:
+            res["token_logprobs"] = out.get("token_logprobs")
+        return res
     except OllamaError as e:
         return {"text": None, "seed": options["seed"], "error": str(e), "eval_count": None,
                 "seconds": round(time.time() - t0, 3)}
@@ -62,7 +68,16 @@ def generate_record(client: ChatClient, q: dict[str, Any], q_index: int, cfg: di
         "num_predict": inf["num_predict"],
         "seed": sample_seed(base_seed, q_index, 999),
     }
-    greedy = _one_call(client, system, q["question"], greedy_options)
+    greedy = _one_call(client, system, q["question"], greedy_options, logprobs=True)
+    lps = greedy.get("token_logprobs")
+    greedy["mean_logprob"] = (sum(lps) / len(lps)) if lps else None    # None => baseline unavailable
+
+    verbal = {"text": None, "confidence": None, "error": None}
+    if greedy["error"] is None and greedy["text"]:
+        v_opts = {"temperature": 0.0, "num_predict": inf.get("verbal_confidence_num_predict", 8),
+                  "seed": sample_seed(base_seed, q_index, 998)}
+        v = _one_call(client, VERBAL_SYSTEM, build_verbal_prompt(q["question"], greedy["text"]), v_opts)
+        verbal = {"text": v["text"], "confidence": parse_verbal_confidence(v["text"]), "error": v["error"]}
 
     n_ok = sum(1 for s in samples if s["error"] is None and s["text"])
     status = "ok" if (greedy["error"] is None and greedy["text"] and n_ok == inf["n_samples"]) else "partial"
@@ -76,9 +91,10 @@ def generate_record(client: ChatClient, q: dict[str, Any], q_index: int, cfg: di
         "config_fingerprint": config_fingerprint(cfg),
         "inference_config": {k: inf[k] for k in (
             "n_samples", "sample_temperature", "top_p", "top_k", "num_predict",
-            "greedy_temperature", "system_prompt")},
+            "greedy_temperature", "system_prompt", "verbal_confidence_num_predict")},
         "stochastic": samples,
         "greedy": greedy,
+        "verbal": verbal,
         "status": status,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }

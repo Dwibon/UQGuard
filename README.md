@@ -5,8 +5,8 @@ Estimates uncertainty from the *meaning-level* disagreement of sampled answers
 predicts when a small local model's greedy answer is wrong. This is an engineering
 reproduction on small quantised models, not a new algorithm.
 
-Status: **Day 1 (inference + clustering + entropy engine).** Evaluation (Day 2) and the
-Streamlit dashboard (Day 3) come next.
+Status: **Day 2 (evaluation: correctness labels, baselines, AUROC/AUPRC with bootstrap CIs).**
+The Streamlit dashboard (Day 3) comes next.
 
 ## Setup (macOS, Apple Silicon)
 
@@ -21,7 +21,7 @@ ollama pull llama3.2:3b          # use llama3.2:1b if memory is tight
 ## Run the tests first (no models, no network)
 
 ```bash
-python -m pytest -q              # expect: 23 passed
+python -m pytest -q              # expect: 41 passed
 ```
 
 ## Day 1 workflow
@@ -60,3 +60,23 @@ Both stages are resumable. Outputs are in `results/<run-name>/`.
 * Not yet evaluated: correctness labelling, AUROC/AUPRC, bootstrap CIs (Day 2).
 * Five samples is a coarse estimate of the meaning distribution.
 * Entropy is not truth: a model can repeat the same wrong answer.
+
+
+## Day 2 workflow (evaluation)
+
+```bash
+python -m scripts.run_generation --run-name pilot30 --n 30   # now also stores greedy log-probs + verbalised confidence
+python -m scripts.run_semantic   --run-name pilot30
+python -m scripts.make_review_sheet --run-name pilot30       # creates results/pilot30/labels_review.csv
+# open the CSV, fill manual_label (correct / incorrect) for every row whose auto_label is "review"
+python -m scripts.run_evaluation --run-name pilot30
+```
+
+* **Correctness labels:** accent folding, lowercase, article/punctuation handling, then alias
+  matching. `exact` match = correct, no relation = incorrect, partial overlaps (`contains` /
+  `contained`) go to manual review. Unreviewed rows are excluded, never guessed.
+* **Signals compared on the same questions:** discrete semantic entropy, normalised entropy,
+  number of clusters, verbalised confidence, mean token log-probability (negated).
+* **Metrics:** AUROC and AUPRC (incorrect = positive class) with 2000-resample bootstrap intervals;
+  exploratory calibration tables (observed error rate per score bin, nothing fitted).
+* Rerunning `make_review_sheet` never overwrites your manual labels unless you pass `--force`.

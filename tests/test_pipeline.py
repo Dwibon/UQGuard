@@ -31,15 +31,21 @@ class FakeClient:
         self.fail_on_first_call_for = fail_on_first_call_for
         self._failed = False
 
-    def chat(self, system, user, options):
+    def chat(self, system, user, options, logprobs=False):
         self.calls += 1
+        if user.startswith("Question:"):                       # verbalised-confidence call
+            return {"text": "85", "eval_count": 2}
         if user == self.fail_on_first_call_for and not self._failed:
             self._failed = True
             raise OllamaError("simulated outage")
         pool = ANSWER_POOL[user]
         if options["temperature"] == 0:
-            return {"text": pool[0], "eval_count": 3}
-        return {"text": pool[options["seed"] % len(pool)], "eval_count": 3}
+            out = {"text": pool[0], "eval_count": 3}
+        else:
+            out = {"text": pool[options["seed"] % len(pool)], "eval_count": 3}
+        if logprobs:
+            out["token_logprobs"] = [-0.1, -0.3]
+        return out
 
 
 def fake_entails(premise, hypothesis):
@@ -60,7 +66,7 @@ def test_stage_a_persists_everything_and_resumes(tmp_path):
     client = FakeClient()
     counts = run_generation(client, QUESTIONS, store, cfg)
     assert counts == {"ok": 3, "partial": 0}
-    assert client.calls == 3 * (5 + 1)                       # 5 stochastic + 1 greedy each
+    assert client.calls == 3 * (5 + 1 + 1)                   # 5 stochastic + greedy + verbal confidence
     rec = store.latest()["q1"]
     assert len(rec["stochastic"]) == 5 and rec["greedy"]["text"] == "Albert Einstein"
     assert rec["model"] == "fake-model" and rec["config_fingerprint"]
@@ -111,3 +117,14 @@ def test_stage_b_entropy_from_saved_generations(tmp_path):
     assert out["q2"][0] == [5] and out["q2"][1] == 0.0 and out["q2"][2] == 0.0
     assert len(out["q1"][0]) == 2 and out["q1"][1] > 0.0
     assert len(out["q3"][0]) == 3 and 0.0 < out["q3"][2] <= 1.0
+
+
+def test_greedy_logprobs_and_verbal_confidence_are_stored(tmp_path):
+    cfg = cfg_for_test()
+    store = JsonlStore(tmp_path / "g.jsonl")
+    run_generation(FakeClient(), QUESTIONS, store, cfg)
+    rec = store.latest()["q1"]
+    assert rec["greedy"]["token_logprobs"] == [-0.1, -0.3]
+    assert abs(rec["greedy"]["mean_logprob"] - (-0.2)) < 1e-9
+    assert rec["verbal"]["confidence"] == 0.85
+    assert rec["greedy"]["text"] == "Albert Einstein"            # the confidence call did not change it
