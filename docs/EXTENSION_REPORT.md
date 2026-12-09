@@ -198,7 +198,7 @@ The script refuses to write if either `selective/` output directory already exis
 The script resamples questions jointly across entropy and negated log-probability (2,000 bootstrap draws, seed 42) and writes `paired_aurc_comparison.json` in each run's `selective/` folder. The K=10 versus K=5 AURC difference can be reproduced with:
 
 ```bash
-.venv/bin/python -m scripts.compare_selective_aurc --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --first-semantic-file semantic.jsonl --second-semantic-file semantic_k5.jsonl --first-signal semantic_entropy --second-signal semantic_entropy --output results/extension_llama500_k10_unique/paired_aurc_k10_vs_k5.json
+.venv/bin/python -m scripts.compare_selective_aurc --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --first-semantic-file semantic_k5.jsonl --second-semantic-file semantic.jsonl --first-signal semantic_entropy --second-signal semantic_entropy --output results/extension_llama500_k10_unique/paired_aurc_k10_vs_k5.json
 ```
 
 

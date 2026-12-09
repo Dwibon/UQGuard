@@ -110,7 +110,7 @@ This uses a separate run folder and the first 500 questions from the fixed dedup
 .venv/bin/python -m scripts.make_review_sheet --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --labels-from extension_llama500_unique
 .venv/bin/python -m scripts.run_evaluation --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique
 .venv/bin/python -m scripts.ablation_k --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --main-run extension_llama500_unique
-.venv/bin/python -m scripts.compare_selective_aurc --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --first-semantic-file semantic.jsonl --second-semantic-file semantic_k5.jsonl --first-signal semantic_entropy --second-signal semantic_entropy --output results/extension_llama500_k10_unique/paired_aurc_k10_vs_k5.json
+.venv/bin/python -m scripts.compare_selective_aurc --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --first-semantic-file semantic_k5.jsonl --second-semantic-file semantic.jsonl --first-signal semantic_entropy --second-signal semantic_entropy --output results/extension_llama500_k10_unique/paired_aurc_k10_vs_k5.json
 ```
 
 The report compares K=5 and K=10 on the same resolved questions and labels.
