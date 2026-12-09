@@ -3,12 +3,12 @@
 Selection rule (fixed in advance, never based on model outputs):
   1. shuffle all validation indices with random.Random(seed)
   2. take the first `subset_size` questions
-Stages are nested slices of this one list: the 10-question smoke test is the first 10
-of the 30-question pilot, which is the first 30 of the 100-question main run.
+Stages are nested slices of this one list; each run uses the first n unique question texts.
 """
 from __future__ import annotations
 
 import random
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -39,9 +39,50 @@ def build_subset(
     from datasets import load_dataset  # imported lazily so tests do not need it
 
     ds = load_dataset(dataset, hf_config, split=split)
-    indices = list(range(len(ds)))
+    return build_subset_from_rows([ds[i] for i in range(len(ds))], n, seed)
+
+
+def build_subset_from_rows(rows: list[dict[str, Any]], n: int, seed: int) -> list[dict[str, Any]]:
+    """Shuffle source rows, merge repeated prompts, and preserve sampling indices.
+
+    subset_index is the position in the shuffled source rows before duplicates
+    are skipped. It preserves the old sampling seeds for unique questions.
+    Aliases from repeated prompts are merged so no reference answer is lost.
+    """
+    normalised = [_normalise_row(row, i) for i, row in enumerate(rows)]
+    aliases_by_question: dict[str, list[str]] = {}
+    questions_by_id: dict[str, set[str]] = {}
+    for rec in normalised:
+        question = rec["question"]
+        aliases = aliases_by_question.setdefault(question, [])
+        for alias in rec["reference"]["aliases"]:
+            if alias not in aliases:
+                aliases.append(alias)
+        questions_by_id.setdefault(rec["question_id"], set()).add(question)
+
+    indices = list(range(len(normalised)))
     random.Random(seed).shuffle(indices)
-    return [_normalise_row(ds[i], i) for i in indices[:n]]
+    out: list[dict[str, Any]] = []
+    seen_questions: set[str] = set()
+    for shuffled_index, source_index in enumerate(indices):
+        rec = normalised[source_index].copy()
+        question = rec["question"]
+        if question in seen_questions:
+            continue
+        seen_questions.add(question)
+        raw_id = rec["question_id"]
+        if len(questions_by_id[raw_id]) > 1:
+            suffix = hashlib.sha1(question.encode("utf-8")).hexdigest()[:10]
+            rec["question_id"] = f"{raw_id}__{suffix}"
+        rec["reference"] = {
+            "value": rec["reference"]["value"],
+            "aliases": aliases_by_question[question],
+        }
+        rec["subset_index"] = shuffled_index
+        out.append(rec)
+        if len(out) >= n:
+            break
+    return out
 
 
 def save_subset(records: list[dict[str, Any]], path: str | Path) -> None:

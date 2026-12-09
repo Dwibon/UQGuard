@@ -14,7 +14,8 @@ def load_config(path: str | Path) -> dict[str, Any]:
         return yaml.safe_load(f)
 
 
-def config_fingerprint(cfg: dict[str, Any], keys: tuple[str, ...] = ("inference", "nli")) -> str:
+def config_fingerprint(cfg: dict[str, Any], keys: tuple[str, ...] =
+                       ("run", "data", "inference", "nli")) -> str:
     """Short hash of the settings that affect results, stored with every output."""
     subset = {k: cfg.get(k) for k in keys}
     blob = json.dumps(subset, sort_keys=True, default=str).encode("utf-8")

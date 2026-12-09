@@ -26,6 +26,37 @@ Full tables, figures, the replication and the K ablation: [docs/RESULTS.md](docs
 
 ![Error rate by number of clusters](docs/figures/main100/error_by_k.png)
 
+## 2,000-question extension and selective answering
+
+The staged extension evaluates matched 2,000-question prefixes for Llama 3.2 3B and Qwen 2.5 3B.
+On their own resolved-label sets, semantic-entropy AUROC is 0.846 and 0.839; negated token
+log-probability is 0.860 and 0.857. The paired entropy AUROCs on 1,769 shared resolved questions
+are 0.848 and 0.840, with a confidence interval that includes zero. See
+[the extension report](docs/EXTENSION_REPORT.md) and
+[the editable technical report](docs/SEMANTIC_ENTROPY_PROJECT_REPORT.docx).
+
+A post-hoc selective-answering analysis reuses the saved outputs, with no new model generations.
+It compares abstention risk and coverage, and checks conformal risk control under random held-out
+splits and cross-model transfer. The CRC bound concerns the expected **joint** rate of answering
+incorrectly over all questions; it does not bound the error rate among answered questions for each
+split. Full tables, split records and plots are saved in each 2,000-question run's `selective/`
+folder. The analysis script is `scripts/run_selective.py`. To reproduce it from the saved matched runs (no model calls):
+
+```bash
+.venv/bin/python -m scripts.run_selective \
+  --config configs/experiment_unique.yaml --run-name extension_llama2000_unique \
+  --matched-config configs/experiment_unique_qwen.yaml --matched-run extension_qwen2000_unique
+```
+
+It writes new `selective/` folders and refuses to overwrite existing ones. To reproduce the paired within-model AURC difference and bootstrap interval:
+
+```bash
+.venv/bin/python -m scripts.compare_selective_aurc --config configs/experiment_unique.yaml --run-name extension_llama2000_unique
+.venv/bin/python -m scripts.compare_selective_aurc --config configs/experiment_unique_qwen.yaml --run-name extension_qwen2000_unique
+```
+
+See [the selective extension report](docs/EXTENSION_REPORT.md) for the CRC assumptions, results, and limitations.
+
 ## How it works
 
 1. **Stage A (LLM):** for each question, 5 answers at T = 1.0 (fixed seeds), 1 greedy answer
@@ -48,7 +79,7 @@ thresholds were never tuned on AUROC.
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ollama pull llama3.2:3b
-python -m pytest -q              # 49 tests, no models or network needed
+python -m pytest -q              # 58 tests, no models or network needed
 ```
 
 ## Reproduce
@@ -68,6 +99,22 @@ python -m scripts.write_report                                   # docs/RESULTS.
 Replication on a second model and the K = 10 ablation use their own config files, so they never
 change the main configuration. Commands are in [docs/RESULTS.md](docs/RESULTS.md) and NOTES.md.
 
+### Reproduce the K = 10 ablation
+
+This uses a separate run folder and the first 500 questions from the fixed deduplicated list.
+
+```bash
+.venv/bin/python -m scripts.run_generation --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --n 500
+.venv/bin/python -m scripts.run_semantic --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique
+.venv/bin/python -m scripts.run_semantic --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --max-samples 5
+.venv/bin/python -m scripts.make_review_sheet --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --labels-from extension_llama500_unique
+.venv/bin/python -m scripts.run_evaluation --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique
+.venv/bin/python -m scripts.ablation_k --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --main-run extension_llama500_unique
+.venv/bin/python -m scripts.compare_selective_aurc --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --first-semantic-file semantic.jsonl --second-semantic-file semantic_k5.jsonl --first-signal semantic_entropy --second-signal semantic_entropy --output results/extension_llama500_k10_unique/paired_aurc_k10_vs_k5.json
+```
+
+The report compares K=5 and K=10 on the same resolved questions and labels.
+
 ## Dashboard
 
 ```bash
@@ -82,9 +129,10 @@ streamlit run app/dashboard.py
 
 ## Limitations
 
-* One model family per run, 100 questions, one annotator. Intervals are wide; differences between
-  signals are not established.
-* Five samples give a coarse entropy (7 distinct values here). The K = 10 ablation tests this.
+* The original frozen run has 100 questions; the later extension covers 2,000 questions per model,
+  not the full validation list. Labels are from one annotator and several hundred partial-overlap
+  cases remain unresolved.
+* Five samples give a coarse entropy (7 distinct values here). The K = 10 ablation was run on a separate 500-question deduplicated prefix; it is reported as preliminary in [the extension report](docs/EXTENSION_REPORT.md).
 * Low entropy is not correctness: a model can repeat the same wrong answer.
 * Strict bidirectional entailment splits answers that differ only in detail
   ("De Havilland Comet" vs "British European Airways de Havilland Comet"). This is a known

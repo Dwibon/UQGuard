@@ -104,7 +104,8 @@ def run_generation(client: ChatClient, questions: list[dict[str, Any]], store: J
                    cfg: dict[str, Any]) -> dict[str, int]:
     """Generate for every question not yet completed. Safe to rerun (resumes)."""
     done = store.completed_ids()
-    todo = [(i, q) for i, q in enumerate(questions) if q["question_id"] not in done]
+    todo = [(q.get("subset_index", i), q) for i, q in enumerate(questions)
+            if q["question_id"] not in done]
     log.info("generation: %d questions total, %d already done, %d to do", len(questions), len(done), len(todo))
     t_start = time.time()
     counts = {"ok": 0, "partial": 0}

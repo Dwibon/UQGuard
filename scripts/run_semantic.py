@@ -39,11 +39,21 @@ def main() -> None:
     nli = HFEntailment(nli_cfg["model_name"], nli_cfg["device"], nli_cfg["entailment_rule"],
                        nli_cfg.get("entail_threshold"))
     out_name = "semantic.jsonl" if args.max_samples is None else f"semantic_k{args.max_samples}.jsonl"
-    store = JsonlStore(out_dir / out_name)
-    (out_dir / out_name).unlink(missing_ok=True)  # recomputed from scratch each run (cheap)
+    final_path = out_dir / out_name
+    temp_path = out_dir / f"{out_name}.tmp"
+    if temp_path.exists():
+        raw = temp_path.read_bytes()
+        last_newline = raw.rfind(b"\n")
+        if last_newline < len(raw) - 1:
+            temp_path.write_bytes(raw[:last_newline + 1])
+    store = JsonlStore(temp_path)
+    completed = set(store.latest())
+    pending = [g for g in gens if g["question_id"] not in completed]
+    log.info("semantic: %d questions total, %d already done, %d to process",
+             len(gens), len(completed), len(pending))
 
     t0 = time.time()
-    for g in gens:
+    for g in pending:
         pool = g["stochastic"] if args.max_samples is None else g["stochastic"][:args.max_samples]
         valid = [(i, s["text"]) for i, s in enumerate(pool) if s["error"] is None and s["text"]]
         answers = [t for _, t in valid]
@@ -69,9 +79,10 @@ def main() -> None:
             "config_fingerprint": config_fingerprint(cfg),
             "max_samples": args.max_samples,
         })
-    log.info("clustered %d questions in %.1fs (%d NLI forward passes)", len(gens), time.time() - t0, nli.n_calls)
+    log.info("clustered %d questions in %.1fs (%d NLI forward passes)", len(pending), time.time() - t0, nli.n_calls)
     nli.close()
-    print(f"Done. Output: {store.path}\nNext: python -m scripts.inspect_results --run-name {args.run_name}")
+    temp_path.replace(final_path)
+    print(f"Done. Output: {final_path}\nNext: python -m scripts.inspect_results --run-name {args.run_name}")
 
 
 if __name__ == "__main__":
