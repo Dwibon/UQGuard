@@ -114,6 +114,7 @@ This uses a separate run folder and the first 500 questions from the fixed dedup
 ```
 
 The report compares K=5 and K=10 on the same resolved questions and labels.
+Its paired comparison with negated log-probability is also reported; the interval includes zero. K=10 doubles sampled calls, while measured NLI clustering was about 2.8 times as long as K=5 on this prefix.
 
 ## Dashboard
 

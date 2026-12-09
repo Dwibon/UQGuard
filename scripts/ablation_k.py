@@ -64,6 +64,13 @@ def main() -> None:
     lines.append("")
     lines.append(f"Paired difference K = {k_big} minus K = {args.k_small}: {d['diff']:+.3f} "
                  f"[{d['ci'][0]:+.3f}, {d['ci'][1]:+.3f}], {describe_diff(d).replace('A ', f'K={k_big} ').replace('B ', f'K={args.k_small} ')}.")
+    logprob = [b["neg_mean_logprob"] for b, _ in pairs]
+    d_logprob = paired_bootstrap_auroc_diff(y, a, logprob,
+                                            ev["bootstrap_iterations"], ev["bootstrap_seed"])
+    out["paired_vs_logprob"] = d_logprob
+    lines.append(f"Paired difference K = {k_big} entropy minus negated log-probability: "
+                 f"{d_logprob['diff']:+.3f} [{d_logprob['ci'][0]:+.3f}, "
+                 f"{d_logprob['ci'][1]:+.3f}], {describe_diff(d_logprob)}.")
 
     # determinism check against the main run (same seeds for samples 0..k_small-1)
     main_dir = res_dir / args.main_run
