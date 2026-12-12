@@ -6,7 +6,7 @@ NLI model, computes **discrete semantic entropy** (Kuhn et al. 2023; Farquhar et
 tests how well it detects wrong answers on TriviaQA, next to two simpler baselines.
 
 
-## Headline result (llama3.2:3b, 100 TriviaQA questions, 5 samples)
+## Result (llama3.2:3b, 100 TriviaQA questions, 5 samples)
 
 | Signal | AUROC [95% CI] |
 |---|---|
