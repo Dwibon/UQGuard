@@ -1,0 +1,699 @@
+% Official-style technical report, structured after the supplied IKS internship report.
+% Compile from the docs/ directory with: tectonic SEMANTIC_UNCERTAINTY_OFFICIAL_REPORT.tex
+\documentclass[12pt,a4paper,oneside]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{setspace}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+\usepackage{fancyhdr}
+
+\setstretch{1.18}
+\setlength{\parindent}{1.2em}
+\setlength{\parskip}{3pt}
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{2}
+\captionsetup{font=small,labelfont=bf}
+\graphicspath{{figures/}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{Semantic Uncertainty on TriviaQA}
+\fancyhead[R]{Project Technical Report}
+\fancyfoot[C]{\thepage}
+\setlength{\headheight}{15pt}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\modelL}{Llama 3.2 3B}
+\newcommand{\modelQ}{Qwen 2.5 3B}
+\newcommand{\AUROC}{\textsc{auroc}}
+\newcommand{\AUPRC}{\textsc{auprc}}
+
+\begin{document}
+
+% -----------------------------------------------------------------------------
+% Title page
+% -----------------------------------------------------------------------------
+\begin{titlepage}
+\centering
+\vspace*{1.2cm}
+{\Large\bfseries Semantic Uncertainty for Detecting Incorrect Answers\\[0.3cm]
+with Selective Answering and Conformal Risk Control\par}
+\vspace{1.3cm}
+{\large A Project Technical Report\par}
+\vspace{1.4cm}
+\textbf{Prepared by}\par
+\vspace{0.2cm}
+{\Large Dwibon Bhargab Deka\par}
+\vspace{0.15cm}
+{\large B.Tech, Computer Science and Engineering\\
+Assam Science and Technology University\par}
+\vfill
+\vfill
+{\large December 2026\par}
+\end{titlepage}
+
+% -----------------------------------------------------------------------------
+% Front matter
+% -----------------------------------------------------------------------------
+\pagenumbering{roman}
+\chapter*{Declaration}
+I declare that this report describes the experimental work and analysis recorded in the
+associated project repository. Ideas, methods, datasets, and results originating in other
+work are identified through citations. The results are reported with the unresolved labels,
+sampling limits, and computational constraints documented in the project. This declaration
+is provided as a draft for review and signature before any formal submission.
+
+\vspace{2cm}
+\noindent Place: \rule{5cm}{0.4pt}\hfill Date: \rule{4cm}{0.4pt}
+
+\vspace{1.6cm}
+\noindent Signature: \rule{6cm}{0.4pt}\hfill
+Dwibon Bhargab Deka
+
+\chapter*{Acknowledgement}
+I acknowledge the researchers whose work established semantic uncertainty estimation,
+verbalised confidence, selective prediction, and conformal risk control. Their methods
+provide the foundations examined in this project. I also acknowledge the creators of the
+TriviaQA dataset and the open-source model and inference tools used to conduct the local
+experiments.
+
+\chapter*{Abstract}
+This project evaluates whether semantic entropy can identify incorrect greedy answers to
+TriviaQA questions and whether it can support selective answering under a target risk level.
+The analysis extends frozen 100-question experiments to nested, deduplicated stages of up
+to 2,000 questions for \modelL{} and \modelQ{}. Each question receives a greedy answer and
+five stochastic short-answer samples. The samples are grouped by bidirectional entailment;
+entropy over the resulting meaning clusters is compared with negated mean token
+log-probability and verbalised confidence. A separate \modelL{} ablation increases the
+sample count to ten on 500 questions.
+
+On the 2,000-question stages, semantic-entropy AUROC was 0.846 for \modelL{} and 0.839
+for \modelQ{}. Negated mean token log-probability had higher point estimates, 0.860 and
+0.857, respectively; paired intervals favoring log-probability were narrow for Llama and
+clearer for Qwen, but the absolute differences were modest. A matched comparison on
+1,769 questions did not establish a model difference. At K=10, entropy AUROC was 0.885
+on 453 resolved questions, but its paired difference from log-probability was inconclusive
+(+0.0132; 95\% interval $[-0.0117,\,0.0373]$). Conformal risk-control simulations
+achieved mean held-out joint risk at or below the target in the reported 50\% calibration
+rows. This expectation applies to the resolved-label population under exchangeability; it
+does not guarantee low selective risk or success on every split. The full deduplicated
+question list and full validation split were not completed. The findings therefore validate
+and characterize a method on staged samples; they do not establish that semantic entropy is
+the strongest uncertainty signal.
+
+\noindent\textbf{Keywords:} semantic entropy; uncertainty estimation; question answering;
+TriviaQA; selective prediction; conformal risk control; AUROC; large language models.
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\chapter*{List of Abbreviations}
+\addcontentsline{toc}{chapter}{List of Abbreviations}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{3.0cm}Y}
+AUROC & Area under the receiver operating characteristic curve\\
+AUPRC & Area under the precision--recall curve\\
+CRC & Conformal risk control\\
+CI & Confidence interval\\
+LLM & Large language model\\
+NLI & Natural language inference\\
+QA & Question answering\\
+RC & Risk--coverage\\
+\end{tabularx}
+
+\clearpage
+\pagenumbering{arabic}
+
+% -----------------------------------------------------------------------------
+% Chapter 1
+% -----------------------------------------------------------------------------
+\chapter{Introduction}
+
+\section{Background}
+Large language models can produce fluent answers that are wrong. A system that only
+returns a single answer gives the user little indication of when that answer deserves
+verification. Confidence and uncertainty estimates can support triage: answer directly
+when evidence is strong, and abstain or seek further information when uncertainty is high.
+Survey work on language-model confidence distinguishes approaches based on token
+probabilities, model-generated confidence, sampled outputs, and internal representations
+\cite{geng2024}.
+
+Text generation creates a special measurement problem. A model may express the same
+answer in several wordings. Entropy over exact sequences can therefore count harmless
+paraphrase variation as uncertainty about the answer's meaning. Semantic entropy addresses
+this by grouping semantically equivalent sampled answers and measuring uncertainty across
+the resulting meaning clusters \cite{kuhn2023,farquhar2024}.
+
+\section{Motivation}
+The foundational semantic-uncertainty work reported strong results on open-ended question
+answering, including TriviaQA \cite{kuhn2023}. Later work used semantic entropy to detect
+confabulations and to improve answering through abstention, while emphasizing that this
+signal cannot detect every systematic error \cite{farquhar2024}. These results motivate a
+careful local replication on small open-weight models, with reproducible sampling and a
+clear separation between uncertainty ranking and factual correctness.
+
+The project also examines a practical question: whether an uncertainty score can be used
+to decide when to answer. Selective classification formalizes this as a trade-off between
+the fraction of examples answered (coverage) and error among answered examples (selective
+risk) \cite{elyaniv2010}. Conformal risk control offers a related finite-sample procedure
+for controlling expected loss, under its assumptions \cite{angelopoulos2024}.
+
+\section{Problem Statement}
+For a question $x$, let $\hat{y}(x)$ be the model's greedy answer and let $e(x)$ indicate
+whether that answer is incorrect. The primary task is to evaluate whether uncertainty
+scores derived from repeated model answers rank questions with $e(x)=1$ above questions
+with $e(x)=0$. The selective task is to order questions by uncertainty and study policies
+that answer only when the score is below a chosen threshold.
+
+The study does not test whether uncertainty scores prove an answer false, nor whether
+semantic entropy detects all hallucinations. In particular, a model that repeats the same
+wrong answer can have low semantic entropy. The outcome labels and task scope therefore
+remain central to interpretation.
+
+\section{Objectives}
+\begin{enumerate}[leftmargin=2em]
+  \item Extend the frozen small-sample experiments to fixed nested samples of the TriviaQA
+  validation data while preserving the original runs.
+  \item Compare semantic entropy, negated mean token log-probability, and verbalised
+  confidence for ranking incorrect greedy answers.
+  \item Evaluate a matched comparison between \modelL{} and \modelQ{} on shared question
+  IDs and report paired uncertainty intervals.
+  \item Examine whether increasing the number of sampled answers from five to ten improves
+  score resolution and ranking on a 500-question prefix.
+  \item Evaluate risk--coverage behaviour and an established conformal risk-control
+  procedure using saved outputs, then state its assumptions and limits.
+\end{enumerate}
+
+\section{Scope}
+The main extension covers 2,000 questions per model, with nested 200-, 500-, and
+1,000-question stages. The K=10 ablation covers a separate 500-question \modelL{} prefix.
+The deduplicated fixed-order list contains 9,961 unique question texts. A full validation
+run was not completed because measured generation speed projected more than 15 hours for
+generation alone. All reported metrics exclude answers still awaiting review.
+
+% -----------------------------------------------------------------------------
+% Chapter 2
+% -----------------------------------------------------------------------------
+\chapter{Literature Survey}
+
+\section{Related Work}
+\subsection{Semantic uncertainty in generated language}
+Kuhn, Gal, and Farquhar introduced semantic entropy as an uncertainty measure over
+meanings rather than token sequences. Their method samples answers, clusters them by
+semantic equivalence, and computes entropy over the cluster probabilities
+\cite{kuhn2023}. Bidirectional entailment provides one operational test for equivalence:
+two answers are treated as equivalent when each entails the other. The later Nature study
+used semantic entropy to identify a subset of arbitrary incorrect generations, which the
+authors call confabulations, and explored abstention as a response \cite{farquhar2024}.
+That work also distinguishes confabulations from systematic errors that repeated sampling
+may not expose.
+
+This project adopts the sampled-answer and semantic-clustering principle, but uses five
+samples for its primary runs and a local DeBERTa-large MNLI classifier for entailment. It
+reports empirical entropy from cluster counts. This is a finite-sample approximation to
+meaning-level uncertainty, not a calibrated probability that an individual answer is
+wrong.
+
+\subsection{Confidence, log-probability, and verbalised confidence}
+Confidence-estimation surveys describe multiple families of methods and emphasize that
+confidence ranking, probability calibration, and factual accuracy are related but distinct
+properties \cite{geng2024}. This report evaluates discrimination with AUROC and AUPRC; it
+does not claim that scores are calibrated probabilities. Negated mean token log-probability
+is available from the greedy generation in these runs and serves as a low-extra-cost
+baseline.
+
+Lin, Hilton, and Evans studied models that express uncertainty in words and found that
+verbalised probability can be calibrated under their prompting and evaluation settings
+\cite{lin2022}. The present project includes a verbalised-confidence signal as a baseline,
+but its discrete values are heavily tied. Its AUROC should be interpreted as prompt- and
+scale-dependent rather than as a broad test of the verbal-confidence approach.
+
+\subsection{Selective answering and conformal risk control}
+Selective classification studies how abstention changes coverage and error among accepted
+predictions \cite{elyaniv2010}. Conformal risk control extends conformal methods to
+expected monotone losses, under exchangeability and bounded-loss assumptions
+\cite{angelopoulos2024}. Surveys of conformal methods in NLP describe both their potential
+and the practical challenges of applying guarantees to language tasks \cite{campos2024}.
+
+In this project, the policy answers when uncertainty $U$ is at or below a threshold $\tau$.
+The CRC loss is the indicator that a question is answered incorrectly, counted over all
+questions. Its expected joint-risk guarantee is not a guarantee on selective risk among
+answered questions, nor does it ensure that each realized calibration/test split stays
+under the target.
+
+\section{Research Gaps Addressed}
+The relevant literature establishes semantic entropy as a promising, model-agnostic
+uncertainty signal and CRC as a framework for expected-risk control. The project addresses
+a narrower empirical question: how these signals behave on local 3B open-weight models,
+with a fixed sampling protocol, explicit correctness-review exclusions, paired comparisons,
+and observed compute costs. It does not claim a new entropy estimator or a new conformal
+algorithm. The contribution is a reproducible staged evaluation, a K=10 extension, and an
+interpretation that accounts for unresolved labels, coarse entropy thresholds, and runtime.
+
+% -----------------------------------------------------------------------------
+% Chapter 3
+% -----------------------------------------------------------------------------
+\chapter{Project Work and Methodology}
+
+\section{Overview}
+The pipeline consists of question sampling, answer generation, semantic clustering,
+correctness labeling, signal computation, and evaluation. A post-hoc selective analysis
+reuses saved model outputs and labels; it does not trigger new generations.
+
+\section{Dataset and Duplicate Handling}
+The cached TriviaQA \texttt{rc.nocontext} validation source contained 17,944 rows and
+9,961 distinct exact question texts. TriviaQA is a large-scale reading-comprehension
+benchmark with diverse question wording and answer references \cite{joshi2017}. The
+source rows were shuffled with seed 42. Rows with the same stripped question text were
+collapsed into a single prompt, and reference aliases were merged. Distinct prompts that
+reused a source question ID received deterministic suffixes. The fixed deduplicated order
+was used to form nested stages. The first 100 unique questions reproduce the frozen runs'
+IDs, subset positions, and generated answers.
+
+\section{Models and Answer Generation}
+The primary model was \texttt{llama3.2:3b}; \texttt{qwen2.5:3b} was the replication.
+Both ran locally through Ollama on an Apple Silicon laptop with 8 GB RAM. The prompt was:
+\begin{quote}\small
+Answer the question as briefly as possible. Give only the answer, as a short phrase. Do
+not explain.
+\end{quote}
+Each primary question had five stochastic short-answer generations at temperature 1.0,
+top-$p=0.9$, top-$k=40$, with a 48-token generation cap. Per-question seeds were derived
+from the fixed shuffled source index. A separate temperature-zero call produced the greedy
+answer and token log-probabilities. Verbalised confidence was collected in a separate call.
+
+\section{Semantic Clustering and Scores}
+The five sampled answers were processed in sample order. For each answer, the clustering
+procedure compares it with the first member of each existing cluster, in both entailment
+directions. It joins the first cluster for which entailment holds both ways; otherwise, it
+starts a new cluster. The NLI model was \texttt{microsoft/deberta-large-mnli} on CPU, with
+the question included in each NLI input.
+
+If there are $K$ samples and $m_j$ samples fall in meaning cluster $j$, the empirical
+cluster probability is $\hat{p}_j=m_j/K$. Discrete semantic entropy is
+\begin{equation}
+  H_{\mathrm{sem}}(x)=-\sum_{j=1}^{J}\hat{p}_j\log\hat{p}_j.
+\end{equation}
+Normalised entropy is $H_{\mathrm{sem}}/\log K$ when $K>1$ and is defined as zero when
+$K=1$. The evaluated signals were discrete entropy, normalised entropy, number of
+clusters, one minus verbalised confidence, and negated mean token log-probability. All
+scores were oriented so that larger values indicate greater uncertainty.
+
+\section{Correctness Labels}
+Greedy answers were matched against TriviaQA reference answers and aliases. Unambiguous
+matches were labelled automatically; partial overlaps were sent to manual review. The
+primary analysis excludes unresolved cases. For Llama, the 2,000-question set had 1,806
+automatic labels, nine carried-forward manual labels (seven correct and two incorrect),
+and 185 unresolved cases. Qwen had 1,907 automatic labels and 93 unresolved cases, with no
+manual labels entered in the saved sheet. Project records indicate a single annotator and
+no independent second-person sample check. Existing manual labels were carried forward
+only when the greedy answer was unchanged; labels were not revised after inspecting model
+outcomes.
+
+\section{Metrics and Statistical Procedures}
+Incorrect greedy answers were the positive class. AUROC measures ranking across
+thresholds; AUPRC is additionally reported but depends on error prevalence. Confidence
+intervals use 2,000 question-level bootstrap resamples with seed 42. Paired signal and
+model comparisons resample the same question IDs together. The primary matched-model set
+contains 1,769 questions resolved for both models; each model keeps its own correctness
+outcome.
+
+For selective answering, a policy accepts a question if $U\leq\tau$. Coverage is the
+fraction accepted, selective risk is the error rate among accepted questions, and joint
+risk is the fraction of all questions that are accepted and answered incorrectly. The
+post-hoc CRC analysis used 500 random splits, seed 42, target levels
+$\alpha\in\{0.05,0.10,0.20\}$, and calibration fractions $\{0.30,0.50,0.70\}$. For
+bounded loss $B=1$, the calibration threshold is the largest observed score threshold
+whose empirical joint risk does not exceed
+\begin{equation}
+  \widehat{R}_{\mathrm{cal}}(\tau)\leq
+  \frac{\alpha(n+1)-1}{n},
+\end{equation}
+where $n$ is the calibration size. The guarantee concerns expected joint risk under the
+method's exchangeability and bounded monotone-loss assumptions \cite{angelopoulos2024}.
+The simulations are post-hoc and split draws overlap, so their Monte Carlo results are
+not independent.
+
+\section{Reproducibility and Saved Artifacts}
+Run configurations, evaluation code, fixed question lists, and per-question outputs are
+stored in the project repository. The staged Llama run can be reproduced with the core
+generation, clustering, and evaluation commands below; the README documents the equivalent
+Qwen commands, review-sheet handling, paired analyses, and selective extension.
+\begin{verbatim}
+.venv/bin/python -m scripts.run_generation \
+  --config configs/experiment_unique.yaml \
+  --run-name extension_llama2000_unique --n 2000
+.venv/bin/python -m scripts.run_semantic \
+  --config configs/experiment_unique.yaml \
+  --run-name extension_llama2000_unique
+.venv/bin/python -m scripts.run_evaluation \
+  --config configs/experiment_unique.yaml \
+  --run-name extension_llama2000_unique
+\end{verbatim}
+Do not regenerate an existing review sheet containing manual labels. Saved outputs are in
+the \texttt{extension\_llama2000\_unique} and \texttt{extension\_qwen2000\_unique} run
+folders. The README and extension report contain the complete commands and output map. The
+report source is saved beside this PDF in the project documentation folder. Compile it
+from that folder with:
+\begin{verbatim}
+tectonic -o ../output/pdf SEMANTIC_UNCERTAINTY_OFFICIAL_REPORT.tex
+\end{verbatim}
+
+% -----------------------------------------------------------------------------
+% Chapter 4
+% -----------------------------------------------------------------------------
+\chapter{Experimental Results and Discussion}
+
+\section{Experimental Setup}
+The main analysis reports nested prefixes for each model at 200, 500, 1,000, and 2,000
+questions. These are fixed prefixes of the deduplicated list, not independent random
+samples. The K=10 experiment uses the first 500 questions and the same greedy answers,
+labels, and first five stochastic generations as its K=5 comparator. All 2,500 shared
+sample generations and all 500 greedy answers matched exactly.
+
+\section{Main AUROC and AUPRC Results}
+Table~\ref{tab:main-results} summarizes the staged runs on each model's resolved labels.
+The 2,000-question entropy AUROCs were 0.846 for Llama and 0.839 for Qwen. Negated
+log-probability had higher point estimates in the 2,000-question stages. Staged estimates
+vary with sample size and evaluated prevalence and should not be read as a monotonic trend.
+
+\begin{table}[H]
+\centering\scriptsize
+\caption{Staged model results on each run's evaluable rows. Intervals are 95\% bootstrap CIs.}
+\label{tab:main-results}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrr}
+\toprule
+Model & Stage & Eval. $n$ & Pending & Incorrect prev. & Entropy AUROC & Log-prob. AUROC & Entropy AUPRC\\
+\midrule
+Llama 3.2 3B & 200 & 190 & 10 & 0.46 & 0.854 [0.798,0.905] & 0.892 [0.846,0.936] & 0.790\\
+Llama 3.2 3B & 500 & 453 & 47 & 0.46 & 0.867 [0.832,0.900] & 0.872 [0.840,0.902] & 0.805\\
+Llama 3.2 3B & 1,000 & 903 & 97 & 0.47 & 0.856 [0.832,0.879] & 0.861 [0.837,0.884] & 0.795\\
+Llama 3.2 3B & 2,000 & 1,815 & 185 & 0.46 & 0.846 [0.828,0.863] & 0.860 [0.843,0.876] & 0.783\\
+Qwen 2.5 3B & 200 & 191 & 9 & 0.64 & 0.844 [0.787,0.895] & 0.882 [0.834,0.927] & 0.869\\
+Qwen 2.5 3B & 500 & 475 & 25 & 0.63 & 0.832 [0.794,0.869] & 0.864 [0.830,0.896] & 0.860\\
+Qwen 2.5 3B & 1,000 & 956 & 44 & 0.63 & 0.843 [0.817,0.869] & 0.872 [0.849,0.894] & 0.872\\
+Qwen 2.5 3B & 2,000 & 1,907 & 93 & 0.63 & 0.839 [0.821,0.856] & 0.857 [0.840,0.874] & 0.874\\
+\bottomrule
+\end{tabular}
+}%
+\end{table}
+
+\section{Matched Model Comparison}
+For a direct model comparison, the same 1,769 question IDs were resampled for both models,
+but each model retained its own correctness label because its answer may differ. The paired
+intervals in Table~\ref{tab:matched} include zero for both signals.
+
+\begin{table}[H]
+\centering
+\caption{Paired comparison on the 1,769 common evaluable questions; 2,000 bootstrap resamples, seed 42.}
+\label{tab:matched}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrr}
+\toprule
+Signal & Llama AUROC & Qwen AUROC & Difference & 95\% paired CI\\
+\midrule
+Semantic entropy & 0.848 & 0.840 & +0.007 & $[-0.016,+0.031]$\\
+Negated mean token log-probability & 0.865 & 0.862 & +0.002 & $[-0.020,+0.025]$\\
+\bottomrule
+\end{tabular}
+}%
+\end{table}
+
+There is no clear evidence of an AUROC difference between these models on the matched
+questions. Their incorrect-answer prevalence differs (0.456 for Llama; 0.628 for Qwen),
+so AUPRC is not used to rank the models.
+
+AUROC is the primary ranking metric because AUPRC varies with prevalence. On their own
+evaluable sets, paired tests found log-probability AUROC higher than entropy by 0.014 for
+Llama (95\% CI 0.0001 to 0.0291) and 0.018 for Qwen (0.0058 to 0.0311). The Llama
+interval is borderline; the observed differences are modest and scoped to these runs.
+
+\section{Review Sensitivity and Label Quality}
+The 185 Llama and 93 Qwen unresolved cases are partial-overlap answers, not a random
+missing subset. Table~\ref{tab:sensitivity} reports scenario ranges when all unresolved
+answers are forced correct or forced incorrect, alongside the primary resolved-only
+estimate. These are sensitivity scenarios, not confidence intervals.
+
+\begin{table}[H]
+\centering\small
+\caption{AUROC ranges under alternative unresolved-label scenarios.}
+\label{tab:sensitivity}
+\begin{tabular}{llrrrr}
+\toprule
+Model & Signal & Resolved only & All correct & All incorrect & Scenario range\\
+\midrule
+Llama & Entropy & 0.8457 & 0.8293 & 0.8121 & 0.8121--0.8457\\
+Llama & Neg. log-prob. & 0.8599 & 0.8443 & 0.8271 & 0.8271--0.8599\\
+Llama & Verbal confidence & 0.7982 & 0.7890 & 0.7597 & 0.7597--0.7982\\
+Qwen & Entropy & 0.8393 & 0.8263 & 0.8272 & 0.8263--0.8393\\
+Qwen & Neg. log-prob. & 0.8575 & 0.8393 & 0.8486 & 0.8393--0.8575\\
+Qwen & Verbal confidence & 0.7708 & 0.7656 & 0.7549 & 0.7549--0.7708\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Only one annotator is recorded, with no independent sample check. Label reliability is
+therefore a limitation.
+
+\section{Diagnostic Error Analysis}
+At K=1, both 2,000-question error-analysis outputs report 633 evaluable questions: 633 of
+1,815 for Llama and 633 of 1,907 for Qwen. This is a verified coincidence. Agreement among
+all sampled answers does not ensure correctness. The one-way entailment cases are only
+candidate false splits until manually reviewed. A fixed-seed sample of 50 Llama events
+contained 29 clear semantic false splits, 10 borderline specificity/detail cases, and 11
+real answer differences or malformed outputs. This is a single-reviewer descriptive audit;
+events can repeat a question, so it is not a population-rate estimate.
+
+Verbalised confidence was highly tied: Llama produced eight distinct values; Qwen produced
+seven and returned only 0 or 1 on 1,961 of 2,000 questions. This coarse prompt scale may
+help explain the observed ranking and should not be generalized to verbal confidence
+methods as a whole \cite{lin2022}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\textwidth]{extension_llama2000_unique/roc.png}
+\caption{ROC curves for \modelL{} on its 1,815 resolved questions.}
+\label{fig:llama-roc}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\textwidth]{extension_qwen2000_unique/roc.png}
+\caption{ROC curves for \modelQ{} on its 1,907 resolved questions.}
+\label{fig:qwen-roc}
+\end{figure}
+
+\section{K=10 Sample-Count Ablation}
+A separate \modelL{} ablation compared K=10 with K=5 on the same first 500 deduplicated
+questions. Of these, 453 had resolved labels and 47 remained under review. At K=10, entropy
+AUROC was 0.885 (95\% CI 0.853--0.914); at K=5, it was 0.867 (0.832--0.900). The paired
+K=10-minus-K=5 difference was +0.019 (95\% CI +0.005 to +0.034). The distinct entropy
+values increased to 35 out of the 42 possible integer partitions of ten samples.
+
+On the same 453 questions, negated log-probability AUROC was 0.872. The paired K=10
+entropy-minus-log-probability difference was +0.0132 (95\% CI $[-0.0117,+0.0373]$), so
+the comparison does not establish that either signal is better. K=10 doubled sampled
+generation calls. NLI clustering took 1,166.6 seconds for K=10 and 414.6 seconds for K=5
+on this prefix, about 2.8 times as long. These are run-specific timings, not a controlled
+benchmark.
+
+\section{Selective Answering and Conformal Risk Control}
+Table~\ref{tab:crc} presents the principal 50\%-calibration results. Mean held-out joint
+risk was at or below $\alpha$ in each reported row, consistent with an expectation-only
+guarantee. Individual splits can exceed $\alpha$: at $\alpha=0.05$, Llama log-probability
+exceeded the threshold in 44.8\% of splits while its mean joint risk was 0.0492. This is
+not a per-split promise. At Qwen entropy and $\alpha=0.05$, the policy abstained on every
+split: zero joint risk came with zero coverage.
+
+\begin{table}[H]
+\centering\small
+\caption{CRC results for the 50\% calibration setting over 500 random splits.}
+\label{tab:crc}
+\begin{tabular}{llrrrr}
+\toprule
+Model & Signal & $\alpha$ & Mean joint risk & Splits $>\alpha$ & Coverage\\
+\midrule
+Llama & Entropy & 0.05 & 0.0328 & 0.000 & 0.349\\
+Llama & Entropy & 0.10 & 0.0899 & 0.256 & 0.494\\
+Llama & Entropy & 0.20 & 0.1826 & 0.040 & 0.669\\
+Llama & Neg. log-prob. & 0.05 & 0.0492 & 0.448 & 0.364\\
+Llama & Neg. log-prob. & 0.10 & 0.0986 & 0.458 & 0.523\\
+Llama & Neg. log-prob. & 0.20 & 0.1990 & 0.470 & 0.699\\
+Qwen & Entropy & 0.05 & 0.0000 & 0.000 & 0.000\\
+Qwen & Entropy & 0.10 & 0.0808 & 0.000 & 0.331\\
+Qwen & Entropy & 0.20 & 0.1846 & 0.080 & 0.498\\
+Qwen & Neg. log-prob. & 0.05 & 0.0490 & 0.448 & 0.257\\
+Qwen & Neg. log-prob. & 0.10 & 0.0983 & 0.436 & 0.349\\
+Qwen & Neg. log-prob. & 0.20 & 0.1979 & 0.470 & 0.511\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The expected joint-risk criterion and selective risk answer different questions. For
+example, Llama entropy at $\alpha=0.05$ has mean selective risk 0.094 at 0.349 coverage,
+while its mean joint risk is 0.0328. The observed mean uses 65.6\% of the risk budget
+($0.0328/0.05$); log-probability uses 98.4\% ($0.0492/0.05$). The coarse entropy score
+steps leave more budget unused in this setting.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{../results/extension_llama2000_unique/selective/risk_coverage_own.png}
+\caption{Risk--coverage curves for the Llama 2,000-question run.}
+\label{fig:llama-rc}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{../results/extension_qwen2000_unique/selective/risk_coverage_own.png}
+\caption{Risk--coverage curves for the Qwen 2,000-question run.}
+\label{fig:qwen-rc}
+\end{figure}
+
+On the models' own evaluable sets, paired question-level bootstraps of log-probability
+minus entropy AURC were $-0.0372$ for Llama (95\% CI $[-0.0469,-0.0276]$) and $-0.0635$
+for Qwen ($[-0.0727,-0.0539]$), supporting lower AURC for log-probability within each
+run. AURC magnitudes should not be compared across models because error prevalence differs.
+The CRC guarantee remains scoped to the resolved-label population and depends on
+exchangeability; unresolved partial-overlap cases are not assumed random. It is not a
+conditional risk guarantee among answered examples.
+
+\section{Computation Cost}
+Log-probability came from the greedy call at no additional model-call cost. K=5 semantic
+entropy added five sampled generations and NLI clustering. Observed per-question times were
+4.16 seconds for the Llama samples, 0.31 seconds for its greedy call, and 4.38 seconds for
+NLI; corresponding Qwen times were 1.82, 0.38, and 0.76 seconds. Added sampling-plus-NLI
+work was about 8.54 seconds per question for Llama and 2.58 seconds for Qwen, excluding
+verbal-confidence calls and startup. Within each run, that overhead was about 28 times the
+greedy-call time for Llama and 7 times for Qwen. The NLI measurements came from separate
+runs under different laptop loads; absolute timing and overhead should not be compared
+across models. Semantic entropy remains useful when token logits or log-probabilities are
+unavailable because it uses sampled answer text and an entailment model.
+
+The cached split contained 17,944 rows and 9,961 unique question texts. A full Llama
+generation was attempted with the first 1,000 completed rows reused and stopped when
+measured speed projected more than 15 hours for generation alone. The interrupted run's
+2,083 saved generations are preserved separately. The main 2,000-question analyses are
+complete; no full-validation result is claimed.
+
+\section{Discussion}
+The larger K=5 experiments show that semantic entropy is a useful error-ranking signal,
+but log-probability has higher AUROC point estimates on the 2,000-question runs and lower
+AURC in the paired within-model comparisons. The earlier 100-question pilot had overlapping
+intervals and suggested that the signals were similar; it was too small to resolve the
+comparison. The K=10 ablation shows that more samples can increase entropy resolution and
+improve ranking against K=5 on one prefix, but its paired AUROC comparison with
+log-probability remains inconclusive and its NLI cost increased substantially.
+
+These conclusions concern ranking and selective ordering on the tested questions. They do
+not establish calibrated correctness probabilities, detection of systematic hallucinations,
+or generalization to other datasets. The CRC analysis validates a known procedure on saved
+outputs; it does not establish entropy as the best uncertainty signal or guarantee behavior
+under dataset or model shift.
+
+% -----------------------------------------------------------------------------
+% Chapter 5
+% -----------------------------------------------------------------------------
+\chapter{Conclusion and Future Work}
+
+\section{Conclusion}
+This report documents a reproducible staged evaluation of semantic entropy on TriviaQA
+with two local 3B models. Entropy ranked incorrect greedy answers above chance and had
+AUROC 0.846 for Llama and 0.839 for Qwen at 2,000 questions. Negated mean token
+log-probability had higher point estimates in both runs. A matched comparison did not show
+a reliable difference between the models. K=10 increased score resolution and improved
+the paired entropy AUROC over K=5 on a 500-question prefix, but did not establish superiority
+to log-probability. CRC simulations met the target in mean joint risk for the reported
+50\%-calibration rows, while some individual splits exceeded the target and Qwen entropy
+sometimes abstained completely. The result is therefore a bounded empirical validation,
+not a claim that entropy is the strongest signal or that it detects all incorrect answers.
+
+\section{Future Work}
+\begin{enumerate}[leftmargin=2em]
+  \item Complete review of partial-overlap answers under the existing written correctness
+  rule and arrange an independent check of a stratified label sample.
+  \item Replicate K=10 on a larger, pre-specified sample and report both ranking and
+  risk--coverage results with paired question-level intervals.
+  \item Improve entropy resolution without assuming that more NLI computation necessarily
+  improves utility; compare K values under a fixed compute budget.
+  \item Re-run the full deduplicated question list only when measured runtime and available
+  power support the job, preserving resumable outputs and separate run identifiers.
+  \item Evaluate additional datasets, prompts, and model families before making claims
+  about generality or behavior under distribution shift.
+  \item Compare uncertainty ranking with calibration metrics if the scores are to be
+  interpreted as probabilities rather than ordering signals.
+\end{enumerate}
+
+% -----------------------------------------------------------------------------
+% References
+% -----------------------------------------------------------------------------
+\begin{thebibliography}{99}
+\addcontentsline{toc}{chapter}{References}
+
+\bibitem{joshi2017}
+Mandar Joshi, Eunsol Choi, Daniel Weld, and Luke Zettlemoyer.
+\newblock TriviaQA: A Large Scale Distantly Supervised Challenge Dataset for Reading
+Comprehension.
+\newblock In \emph{Proceedings of the 55th Annual Meeting of the Association for
+Computational Linguistics (Volume 1: Long Papers)}, pages 1601--1611, 2017.
+\newblock \url{https://doi.org/10.18653/v1/P17-1147}.
+
+\bibitem{kuhn2023}
+Lorenz Kuhn, Yarin Gal, and Sebastian Farquhar.
+\newblock Semantic Uncertainty: Linguistic Invariances for Uncertainty Estimation in
+Natural Language Generation.
+\newblock In \emph{International Conference on Learning Representations}, 2023.
+\newblock \url{https://arxiv.org/abs/2302.09664}.
+
+\bibitem{farquhar2024}
+Sebastian Farquhar, Jannik Kossen, Lorenz Kuhn, and Yarin Gal.
+\newblock Detecting hallucinations in large language models using semantic entropy.
+\newblock \emph{Nature}, 630:625--630, 2024.
+\newblock \url{https://doi.org/10.1038/s41586-024-07421-0}.
+
+\bibitem{geng2024}
+Jiahui Geng, Fengyu Cai, Yuxia Wang, Heinz Koeppl, Preslav Nakov, and Iryna Gurevych.
+\newblock A Survey of Confidence Estimation and Calibration in Large Language Models.
+\newblock In \emph{Proceedings of NAACL-HLT 2024, Volume 1: Long Papers}, pages
+6577--6595, 2024.
+\newblock \url{https://doi.org/10.18653/v1/2024.naacl-long.366}.
+
+\bibitem{lin2022}
+Stephanie Lin, Jacob Hilton, and Owain Evans.
+\newblock Teaching models to express their uncertainty in words.
+\newblock \emph{Transactions on Machine Learning Research}, 2022.
+\newblock \url{https://openreview.net/forum?id=8sK8ZUZGTZ}.
+
+\bibitem{elyaniv2010}
+Ran El-Yaniv and Yair Wiener.
+\newblock On the Foundations of Noise-free Selective Classification.
+\newblock \emph{Journal of Machine Learning Research}, 11:1605--1641, 2010.
+
+\bibitem{angelopoulos2024}
+Anastasios N. Angelopoulos, Stephen Bates, Adam Fisch, Lihua Lei, and Tal Schuster.
+\newblock Conformal Risk Control.
+\newblock In \emph{International Conference on Learning Representations}, 2024.
+\newblock \url{https://research.google/pubs/conformal-risk-control/}.
+
+\bibitem{campos2024}
+Margarida Campos, Ant\'onio Farinhas, Chrysoula Zerva, M\'ario A. T. Figueiredo, and
+Andr\'e F. T. Martins.
+\newblock Conformal Prediction for Natural Language Processing: A Survey.
+\newblock \emph{Transactions of the Association for Computational Linguistics},
+12:1497--1516, 2024.
+\newblock \url{https://doi.org/10.1162/tacl_a_00715}.
+
+\end{thebibliography}
+
+\end{document}
