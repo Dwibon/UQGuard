@@ -1,162 +1,222 @@
-# Semantic Entropy Toolkit for Local LLMs
 
-Does a small local model's set of sampled answers disagree *in meaning* when its answer is wrong?
-This toolkit samples several answers from a local model (Ollama), groups them by meaning with an
-NLI model, computes **discrete semantic entropy** (Kuhn et al. 2023; Farquhar et al. 2024), and
-tests how well it detects wrong answers on TriviaQA, next to two simpler baselines.
+# UQGuard — Semantic Entropy Toolkit for Local LLMs
 
+**Can the disagreement between a language model's sampled answers reveal when its prediction is wrong?**
 
-## Result (llama3.2:3b, 100 TriviaQA questions, 5 samples)
+UQGuard is a research toolkit for investigating uncertainty estimation in locally running Large Language Models (LLMs). It uses multiple stochastic generations, Natural Language Inference (NLI)-based semantic clustering, and semantic entropy to study whether disagreement in meaning can help identify incorrect model predictions.
 
-| Signal | AUROC [95% CI] |
+The project evaluates semantic entropy alongside token-level log-probability and verbalised confidence on TriviaQA, using locally deployed Llama and Qwen models.
+
+---
+
+## Research Overview
+
+Language models can produce confident but incorrect answers. Conventional uncertainty signals, such as token probabilities, do not always capture whether multiple generated answers agree semantically.
+
+This project investigates **semantic uncertainty**: whether variation in the meaning of sampled answers provides a useful signal for detecting incorrect predictions.
+
+The research focuses on four questions:
+
+1. Can semantic entropy distinguish incorrect answers from correct ones?
+2. How does it compare with token-level log-probability and verbalised confidence?
+3. Does increasing the number of sampled generations improve uncertainty estimation?
+4. Can uncertainty signals support selective answering and risk-controlled abstention?
+
+## Methodology
+
+The toolkit follows a multi-stage evaluation pipeline.
+
+| Stage | Description |
 |---|---|
-| Discrete semantic entropy | 0.82 [0.73, 0.90] |
-| Verbalised confidence | 0.83 [0.75, 0.89] |
-| Mean token log-probability | 0.85 [0.77, 0.92] |
+| Answer sampling | Generate multiple stochastic answers and a separate greedy prediction using Ollama. |
+| Semantic clustering | Group sampled answers by meaning using bidirectional entailment with DeBERTa-MNLI. |
+| Entropy estimation | Compute discrete semantic entropy from the distribution of meaning clusters. |
+| Correctness evaluation | Compare greedy predictions against TriviaQA reference answers using alias matching. |
+| Uncertainty comparison | Evaluate semantic entropy, negative mean token log-probability, and verbalised confidence. |
+| Selective prediction | Investigate abstention, risk-coverage behaviour, and Conformal Risk Control (CRC). |
 
-* Semantic entropy carries a real signal: it is well above chance.
-* It is **comparable to** the baselines, not better. The paired bootstrap of AUROC differences
-  includes 0 for both comparisons (SE minus log-prob: -0.035 [-0.094, +0.027]).
-* Error rate rises with the number of meaning clusters: 12% wrong when all 5 samples agree
-  (k = 1, 33 questions) and about 80% when they split 4 or 5 ways.
-* Only 4 of 51 wrong answers had all samples agree (confidently wrong).
+### Semantic Entropy
 
-Full tables, figures, the replication and the K ablation: [docs/RESULTS.md](docs/RESULTS.md).
+Given sampled answers grouped into semantic clusters, uncertainty is estimated as:
 
-![Error rate by number of clusters](docs/figures/main100/error_by_k.png)
+\[
+H(Y \mid x)=-\sum_{c=1}^{C}p(c\mid x)\log p(c\mid x)
+\]
 
-## 2,000-question extension and selective answering
+where \(p(c\mid x)\) is the frequency of answers belonging to semantic cluster \(c\).
 
-The staged extension evaluates matched 2,000-question prefixes for Llama 3.2 3B and Qwen 2.5 3B.
-On their own resolved-label sets, semantic-entropy AUROC is 0.846 and 0.839; negated token
-log-probability is 0.860 and 0.857. The paired entropy AUROCs on 1,769 shared resolved questions
-are 0.848 and 0.840, with a confidence interval that includes zero. See
-[the extension report](docs/EXTENSION_REPORT.md) and
-[the editable technical report](docs/SEMANTIC_ENTROPY_PROJECT_REPORT.docx).
+Higher entropy indicates greater disagreement across the sampled answers. Low entropy, however, does not guarantee correctness: a model can consistently produce the same incorrect answer.
 
-A post-hoc selective-answering analysis reuses the saved outputs, with no new model generations.
-It compares abstention risk and coverage, and checks conformal risk control under random held-out
-splits and cross-model transfer. The CRC bound concerns the expected **joint** rate of answering
-incorrectly over all questions; it does not bound the error rate among answered questions for each
-split. Full tables, split records and plots are saved in each 2,000-question run's `selective/`
-folder. The analysis script is `scripts/run_selective.py`. To reproduce it from the saved matched runs (no model calls):
+## Experimental Results
 
-```bash
-.venv/bin/python -m scripts.run_selective \
-  --config configs/experiment_unique.yaml --run-name extension_llama2000_unique \
-  --matched-config configs/experiment_unique_qwen.yaml --matched-run extension_qwen2000_unique
+### 2,000-Question Evaluation
+
+Experiments were conducted using two local models on deduplicated TriviaQA validation questions.
+
+| Model | Evaluated questions | Semantic entropy AUROC | Negated log-probability AUROC |
+|---|---:|---:|---:|
+| Llama 3.2 3B | 1,815 | 0.846 | 0.860 |
+| Qwen 2.5 3B | 1,907 | 0.839 | 0.857 |
+
+AUROC measures how well a signal ranks incorrect answers above correct answers. Incorrect predictions were treated as the positive class.
+
+**Key findings:**
+
+- Semantic entropy achieved AUROC values substantially above chance in both models.
+- Negated token log-probability had higher AUROC point estimates in both 2,000-question experiments.
+- On the matched set of 1,769 questions, the paired comparisons did not establish a reliable performance difference between Llama and Qwen.
+- Semantic entropy outperformed verbalised confidence in both larger runs.
+- Some partially matching answers remain pending manual review, so the reported metrics are interim estimates on resolved labels.
+
+### Sample-Count Ablation
+
+A separate experiment compared five and ten stochastic samples on 500 Llama questions.
+
+| Metric | K = 5 | K = 10 |
+|---|---:|---:|
+| Semantic entropy AUROC | 0.867 | 0.885 |
+| Distinct entropy values | 7 | 35 |
+
+The paired AUROC improvement was +0.019 (95% CI: 0.005–0.034). This provides preliminary evidence that additional samples can improve entropy resolution and ranking on this evaluation subset, at additional computational cost.
+
+### Selective Answering and Risk Control
+
+A post-hoc analysis investigated how uncertainty signals can support selective answering, abstention, and risk-coverage trade-offs.
+
+The project also evaluates Conformal Risk Control under held-out random splits and cross-model transfer.
+
+The CRC analysis concerns expected joint risk under its exchangeability and bounded-loss assumptions; it does not provide a per-split guarantee or directly bound the error rate among answered questions.
+
+See the [Selective Extension Report](docs/EXTENSION_REPORT.md) for the detailed results and assumptions.
+
+## Technology Stack
+
+- **Programming:** Python
+- **Inference:** Ollama
+- **Models:** Llama 3.2 3B, Qwen 2.5 3B
+- **Semantic understanding:** Hugging Face Transformers, DeBERTa-large-MNLI
+- **Machine learning:** PyTorch
+- **Data processing:** Pandas, NumPy
+- **Evaluation:** Scikit-learn, bootstrap confidence intervals
+- **Visualisation:** Matplotlib, Streamlit
+- **Testing:** Pytest
+
+## Repository Structure
+
+```text
+UQGuard/
+├── app/                 # Interactive Streamlit dashboard
+├── configs/             # Frozen experiment configurations
+├── data/                # Dataset and processed inputs
+├── docs/                # Research reports and figures
+├── results/              # Saved experimental outputs
+├── scripts/              # Experiment and evaluation scripts
+├── src/
+│   ├── inference/       # Model inference and answer sampling
+│   ├── uncertainty/     # Semantic clustering and entropy
+│   ├── evaluation/      # Correctness and evaluation metrics
+│   └── viz/             # Visualisation utilities
+├── tests/                # Unit and pipeline tests
+├── requirements.txt
+└── README.md
 ```
 
-It writes new `selective/` folders and refuses to overwrite existing ones. To reproduce the paired within-model AURC difference and bootstrap interval:
+## Installation
+
+### Prerequisites
+
+- Python 3.11
+- Ollama
+- A compatible local language model
+- Git
+
+Clone the repository:
 
 ```bash
-.venv/bin/python -m scripts.compare_selective_aurc --config configs/experiment_unique.yaml --run-name extension_llama2000_unique
-.venv/bin/python -m scripts.compare_selective_aurc --config configs/experiment_unique_qwen.yaml --run-name extension_qwen2000_unique
+git clone https://github.com/Dwibon/UQGuard.git
+cd UQGuard
 ```
 
-See [the selective extension report](docs/EXTENSION_REPORT.md) for the CRC assumptions, results, and limitations.
-
-## How it works
-
-1. **Stage A (LLM):** for each question, 5 answers at T = 1.0 (fixed seeds), 1 greedy answer
-   (T = 0, with token log-probs) and a separate verbalised-confidence call. Saved to disk,
-   resumable.
-2. **Stage B (NLI):** the LLM is unloaded, then `microsoft/deberta-large-mnli` clusters the
-   answers by greedy bidirectional entailment (question included in the NLI input).
-   Entropy is computed from cluster frequencies.
-3. **Labels:** the greedy answer is matched against TriviaQA aliases (accent folding, number-safe
-   tokens). Exact = correct, unrelated = incorrect, partial overlaps go to a manual review sheet.
-4. **Evaluation:** AUROC and AUPRC (incorrect = positive class) with question-level bootstrap
-   intervals, all signals on the same questions, plus a paired bootstrap for differences.
-
-The method was frozen before the main run (`configs/experiment.yaml`). The entailment rule and
-thresholds were never tuned on AUROC.
-
-## Setup
+Create and activate a virtual environment:
 
 ```bash
-python3.11 -m venv .venv && source .venv/bin/activate
+python3.11 -m venv .venv
+source .venv/bin/activate
+```
+
+Install dependencies:
+
+```bash
 pip install -r requirements.txt
+```
+
+Pull the primary model:
+
+```bash
 ollama pull llama3.2:3b
-python -m pytest -q              # 58 tests, no models or network needed
 ```
 
-## Reproduce
+Run the test suite:
 
 ```bash
-python -m scripts.prepare_data
-python -m scripts.run_generation   --run-name main100 --n 100   # Stage A
-python -m scripts.run_semantic     --run-name main100            # Stage B
-python -m scripts.make_review_sheet --run-name main100           # fill manual_label for "review" rows
-python -m scripts.run_evaluation   --run-name main100
-python -m scripts.compare_signals  --run-name main100            # paired AUROC differences
-python -m scripts.error_analysis   --run-name main100            # failure cases
-python -m scripts.make_plots       --run-name main100
-python -m scripts.write_report                                   # docs/RESULTS.md
+python -m pytest -q
 ```
 
-Replication on a second model and the K = 10 ablation use their own config files, so they never
-change the main configuration. Commands are in [docs/RESULTS.md](docs/RESULTS.md) and NOTES.md.
+The tests use mock inference components and do not require model downloads or live inference.
 
-### Reproduce the K = 10 ablation
+## Running the Dashboard
 
-This uses a separate run folder and the first 500 questions from the fixed deduplicated list.
-
-```bash
-.venv/bin/python -m scripts.run_generation --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --n 500
-.venv/bin/python -m scripts.run_semantic --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique
-.venv/bin/python -m scripts.run_semantic --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --max-samples 5
-.venv/bin/python -m scripts.make_review_sheet --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --labels-from extension_llama500_unique
-.venv/bin/python -m scripts.run_evaluation --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique
-.venv/bin/python -m scripts.ablation_k --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --main-run extension_llama500_unique
-.venv/bin/python -m scripts.compare_selective_aurc --config configs/ablation_k10_unique.yaml --run-name extension_llama500_k10_unique --first-semantic-file semantic_k5.jsonl --second-semantic-file semantic.jsonl --first-signal semantic_entropy --second-signal semantic_entropy --output results/extension_llama500_k10_unique/paired_aurc_k10_vs_k5.json
-```
-
-The report compares K=5 and K=10 on the same resolved questions and labels.
-Its paired comparison with negated log-probability is also reported; the interval includes zero. K=10 doubles sampled calls, while measured NLI clustering was about 2.8 times as long as K=5 on this prefix.
-
-## Dashboard
+Launch the interactive Streamlit application:
 
 ```bash
 streamlit run app/dashboard.py
 ```
 
-* **Results:** metrics table, ROC curves, error rate by cluster count, paired comparison, all runs.
-* **Explore questions:** every question's greedy answer, label and samples grouped by meaning,
-  with filters for confidently-wrong and uncertain-but-right cases.
-* **Live:** type a question and see the samples, clusters and entropy. This loads the LLM and the
-  NLI model together, so close other apps first on an 8 GB Mac.
+The dashboard provides:
+
+- **Results:** Evaluation metrics, ROC curves, and uncertainty comparisons.
+- **Explore Questions:** Sampled answers, semantic clusters, correctness labels, and uncertainty values.
+- **Live:** Interactive inference and semantic uncertainty estimation for custom questions.
+
+The live interface loads both the language model and NLI model simultaneously and may require additional memory.
+
+## Reproducibility
+
+The main experiment configuration is stored in `configs/experiment.yaml`. Extended experiments use separate configuration files to preserve the original experimental setup.
+
+The project includes scripts for:
+
+- Dataset preparation
+- Stochastic generation and greedy inference
+- Semantic clustering and entropy computation
+- Manual label review
+- Model evaluation and paired comparisons
+- Error analysis and visualisation
+- Selective prediction and risk-control analysis
+
+For complete experiment commands, configuration details, statistical procedures, and additional results, see:
+
+- [Original Experimental Results](docs/RESULTS.md)
+- [2,000-Question Extension](docs/EXTENSION_REPORT.md)
+- [Matched Model Comparison](docs/MODEL_COMPARISON.md)
 
 ## Limitations
 
-* The original frozen run has 100 questions; the later extension covers 2,000 questions per model,
-  not the full validation list. Labels are from one annotator and several hundred partial-overlap
-  cases remain unresolved.
-* Five samples give a coarse entropy (7 distinct values here). The K = 10 ablation was run on a separate 500-question deduplicated prefix; it is reported as preliminary in [the extension report](docs/EXTENSION_REPORT.md).
-* Low entropy is not correctness: a model can repeat the same wrong answer.
-* Strict bidirectional entailment splits answers that differ only in detail
-  ("De Havilland Comet" vs "British European Airways de Havilland Comet"). This is a known
-  limitation of the method, and it was left unchanged on purpose.
-* Borderline labels follow a written rule; a sensitivity check on the two most disputed labels
-  moves AUROCs by at most 0.02 and does not change the conclusion (NOTES.md).
-
-## Repository layout
-
-```
-configs/        experiment.yaml (frozen), experiment_qwen.yaml, ablation_k10.yaml
-src/inference/  Ollama client, sampler, verbalised confidence
-src/uncertainty NLI clustering, entropy
-src/evaluation/ answer matching, metrics, paired bootstrap, shared run loader
-src/viz/        figures
-scripts/        one script per pipeline step
-app/            Streamlit dashboard
-docs/           RESULTS.md and figures (committed)
-tests/          unit and pipeline tests with fake LLM and NLI
-```
+- The reported 2,000-question experiments use staged prefixes of the deduplicated TriviaQA validation set, not the full validation split.
+- Some partially matching answers remain unresolved and are excluded from the primary evaluation.
+- Correctness labels have not undergone an independent second-annotator reliability assessment.
+- Five sampled generations provide relatively coarse semantic entropy resolution.
+- Semantic similarity and bidirectional entailment can produce false cluster splits.
+- Results are specific to the evaluated models, prompts, decoding settings, dataset, and implementation.
+- Selective prediction and CRC results depend on their stated statistical assumptions and should not be interpreted as universal safety guarantees.
 
 ## References
 
-* Kuhn, Gal, Farquhar (2023). Semantic Uncertainty: Linguistic Invariances for Uncertainty
-  Estimation in Natural Language Generation. ICLR.
-* Farquhar, Kossen, Kuhn, Gal (2024). Detecting hallucinations in large language models using
-  semantic entropy. Nature.
+1. Kuhn, L., Gal, Y., Farquhar, S. (2023). *Semantic Uncertainty: Linguistic Invariances for Uncertainty Estimation in Natural Language Generation.* ICLR.
+2. Farquhar, S., Kossen, J., Kuhn, L., Gal, Y. (2024). *Detecting hallucinations in large language models using semantic entropy.* Nature.
+3. Angelopoulos, A. N., et al. (2024). *Conformal Risk Control.* ICLR.
+
+---
+
+**Research project by [Dwibon Bhargab Deka](https://github.com/Dwibon)**
+
