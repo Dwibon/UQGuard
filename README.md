@@ -5,9 +5,8 @@ This toolkit samples several answers from a local model (Ollama), groups them by
 NLI model, computes **discrete semantic entropy** (Kuhn et al. 2023; Farquhar et al. 2024), and
 tests how well it detects wrong answers on TriviaQA, next to two simpler baselines.
 
-It is an **engineering reproduction on small quantised models**, not a new method.
 
-## Headline result (llama3.2:3b, 100 TriviaQA questions, 5 samples)
+## Result (llama3.2:3b, 100 TriviaQA questions, 5 samples)
 
 | Signal | AUROC [95% CI] |
 |---|---|
@@ -73,7 +72,7 @@ See [the selective extension report](docs/EXTENSION_REPORT.md) for the CRC assum
 The method was frozen before the main run (`configs/experiment.yaml`). The entailment rule and
 thresholds were never tuned on AUROC.
 
-## Setup (macOS, Apple Silicon, 8 GB is enough)
+## Setup
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
